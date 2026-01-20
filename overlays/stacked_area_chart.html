@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Brain Wave - Stacked Area Chart</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            background: transparent;
+            font-family: 'Segoe UI', Arial, sans-serif;
+            padding: 10px;
+        }
+        #chart-container {
+            position: relative;
+            width: 100%;
+            height: 280px;
+            background: rgba(0, 0, 0, 0.7);
+            border-radius: 8px;
+            padding: 10px;
+        }
+        #status {
+            position: absolute;
+            top: 5px;
+            right: 15px;
+            font-size: 12px;
+            color: #888;
+        }
+        #status.connected {
+            color: #2ECC71;
+        }
+        #status.disconnected {
+            color: #E74C3C;
+        }
+
+        /* ノイズ時のグラフ効果 */
+        #chart-container.noise-active {
+            filter: url(#pixelate) grayscale(100%);
+        }
+
+        #chart-container.noise-active canvas {
+            opacity: 0.6;
+        }
+
+        /* モザイクオーバーレイ */
+        #mosaic-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            pointer-events: none;
+            opacity: 0;
+            background:
+                repeating-linear-gradient(
+                    0deg,
+                    rgba(128, 128, 128, 0.1) 0px,
+                    rgba(128, 128, 128, 0.1) 8px,
+                    transparent 8px,
+                    transparent 16px
+                ),
+                repeating-linear-gradient(
+                    90deg,
+                    rgba(128, 128, 128, 0.1) 0px,
+                    rgba(128, 128, 128, 0.1) 8px,
+                    transparent 8px,
+                    transparent 16px
+                );
+            z-index: 50;
+            transition: opacity 0.1s;
+        }
+
+        #chart-container.noise-active #mosaic-overlay {
+            opacity: 1;
+            animation: mosaic-flicker 0.1s linear infinite;
+        }
+
+        @keyframes mosaic-flicker {
+            0%, 100% { opacity: 0.8; }
+            50% { opacity: 1; }
+        }
+
+        /* ノイズインジケータ - 灰色版 */
+        #noise-indicator {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            padding: 15px 30px;
+            background: rgba(30, 30, 30, 0.95);
+            border: 3px solid #888;
+            border-radius: 8px;
+            box-shadow:
+                0 0 20px rgba(150, 150, 150, 0.8),
+                0 0 40px rgba(100, 100, 100, 0.5),
+                inset 0 0 20px rgba(80, 80, 80, 0.3);
+            animation: noise-pulse 0.8s ease-in-out infinite, noise-shake 0.1s linear infinite;
+            z-index: 100;
+        }
+
+        #noise-indicator.active {
+            display: flex;
+        }
+
+        .noise-icon {
+            font-size: 28px;
+            color: #FFD700;
+            text-shadow:
+                0 0 10px #FFD700,
+                0 0 20px #FFA500;
+            animation: noise-blink 0.5s ease-in-out infinite;
+        }
+
+        .noise-text {
+            font-family: 'Consolas', 'Monaco', monospace;
+            font-size: 18px;
+            font-weight: bold;
+            letter-spacing: 3px;
+            color: #CCCCCC;
+            text-shadow:
+                -2px -2px 0 #000,
+                2px -2px 0 #000,
+                -2px 2px 0 #000,
+                2px 2px 0 #000,
+                0 0 10px #888,
+                0 0 20px #666;
+            animation: noise-text-blink 0.3s ease-in-out infinite alternate;
+        }
+
+        @keyframes noise-shake {
+            0%, 100% { transform: translate(-50%, -50%) rotate(0deg); }
+            25% { transform: translate(-51%, -50%) rotate(-0.5deg); }
+            75% { transform: translate(-49%, -50%) rotate(0.5deg); }
+        }
+
+        @keyframes noise-blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.6; }
+        }
+
+        @keyframes noise-text-blink {
+            from { opacity: 0.8; }
+            to { opacity: 1; }
+        }
+
+        @keyframes noise-pulse {
+            0%, 100% {
+                box-shadow:
+                    0 0 20px rgba(150, 150, 150, 0.8),
+                    0 0 40px rgba(100, 100, 100, 0.5),
+                    inset 0 0 20px rgba(80, 80, 80, 0.3);
+                border-color: #888;
+            }
+            50% {
+                box-shadow:
+                    0 0 30px rgba(180, 180, 180, 1),
+                    0 0 60px rgba(130, 130, 130, 0.7),
+                    inset 0 0 30px rgba(100, 100, 100, 0.5);
+                border-color: #AAA;
+            }
+        }
+    </style>
+</head>
+<body>
+    <!-- SVGフィルター（ピクセル化効果） -->
+    <svg style="display: none;">
+        <defs>
+            <filter id="pixelate" x="0" y="0">
+                <feFlood x="4" y="4" height="2" width="2"/>
+                <feComposite width="10" height="10"/>
+                <feTile result="a"/>
+                <feComposite in="SourceGraphic" in2="a" operator="in"/>
+                <feMorphology operator="dilate" radius="5"/>
+            </filter>
+        </defs>
+    </svg>
+
+    <div id="chart-container">
+        <canvas id="brainChart"></canvas>
+        <div id="mosaic-overlay"></div>
+        <div id="noise-indicator">
+            <span class="noise-icon">⚠</span>
+            <span class="noise-text">NOISE DETECTED</span>
+        </div>
+    </div>
+    <div id="status" class="disconnected">Disconnected</div>
+
+    <script>
+        const WS_URL = 'ws://localhost:8765/ws';
+        const MAX_POINTS = 600;  // 60秒 × 10Hz
+        const RECONNECT_INTERVAL = 3000;
+
+        // 帯域の色設定（寒色→暖色の順）
+        const BAND_CONFIG = {
+            delta: { label: 'Delta', color: 'rgba(59, 130, 246, 0.8)', borderColor: 'rgb(59, 130, 246)' },
+            theta: { label: 'Theta', color: 'rgba(34, 211, 238, 0.8)', borderColor: 'rgb(34, 211, 238)' },
+            alpha: { label: 'Alpha', color: 'rgba(34, 197, 94, 0.8)', borderColor: 'rgb(34, 197, 94)' },
+            beta:  { label: 'Beta',  color: 'rgba(249, 115, 22, 0.8)', borderColor: 'rgb(249, 115, 22)' },
+            gamma: { label: 'Gamma', color: 'rgba(239, 68, 68, 0.8)', borderColor: 'rgb(239, 68, 68)' }
+        };
+
+        // 帯域の順序（グラフ表示順）
+        const BAND_ORDER = ['delta', 'theta', 'alpha', 'beta', 'gamma'];
+
+        // データバッファ
+        const dataBuffer = {
+            labels: [],
+            datasets: {}
+        };
+
+        // 初期化
+        BAND_ORDER.forEach(band => {
+            dataBuffer.datasets[band] = [];
+        });
+
+        // Chart.js設定
+        const ctx = document.getElementById('brainChart').getContext('2d');
+        const chart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: dataBuffer.labels,
+                datasets: BAND_ORDER.map(band => ({
+                    label: BAND_CONFIG[band].label,
+                    data: dataBuffer.datasets[band],
+                    backgroundColor: BAND_CONFIG[band].color,
+                    borderColor: BAND_CONFIG[band].borderColor,
+                    borderWidth: 1,
+                    fill: true,
+                    tension: 0.3,
+                    pointRadius: 0
+                }))
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: {
+                    duration: 0
+                },
+                scales: {
+                    x: {
+                        display: false
+                    },
+                    y: {
+                        stacked: true,
+                        min: 0,
+                        max: 100,
+                        ticks: {
+                            color: '#aaa',
+                            callback: value => value + '%'
+                        },
+                        grid: {
+                            color: 'rgba(255, 255, 255, 0.1)'
+                        }
+                    }
+                },
+                plugins: {
+                    legend: {
+                        position: 'top',
+                        labels: {
+                            color: '#fff',
+                            usePointStyle: true,
+                            padding: 15,
+                            font: {
+                                size: 11
+                            }
+                        }
+                    },
+                    tooltip: {
+                        enabled: false
+                    }
+                },
+                interaction: {
+                    intersect: false,
+                    mode: 'index'
+                }
+            }
+        });
+
+        // WebSocket接続
+        let ws = null;
+        let reconnectTimer = null;
+
+        function connect() {
+            if (ws && ws.readyState === WebSocket.OPEN) return;
+
+            ws = new WebSocket(WS_URL);
+
+            ws.onopen = () => {
+                console.log('WebSocket connected');
+                document.getElementById('status').textContent = 'Connected';
+                document.getElementById('status').className = 'connected';
+                if (reconnectTimer) {
+                    clearInterval(reconnectTimer);
+                    reconnectTimer = null;
+                }
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    if (data.type === 'band_power' && data.relative) {
+                        const noiseDetected = data.noiseDetected || false;
+                        updateNoiseIndicator(noiseDetected);
+                        updateChart(data.relative, data.excludeDelta || false);
+                    }
+                } catch (e) {
+                    console.error('Parse error:', e);
+                }
+            };
+
+            ws.onclose = () => {
+                console.log('WebSocket disconnected');
+                document.getElementById('status').textContent = 'Disconnected';
+                document.getElementById('status').className = 'disconnected';
+                scheduleReconnect();
+            };
+
+            ws.onerror = (error) => {
+                console.error('WebSocket error:', error);
+                ws.close();
+            };
+        }
+
+        function scheduleReconnect() {
+            if (!reconnectTimer) {
+                reconnectTimer = setInterval(() => {
+                    console.log('Attempting to reconnect...');
+                    connect();
+                }, RECONNECT_INTERVAL);
+            }
+        }
+
+        // ノイズインジケータ用タイマー
+        let noiseIndicatorTimer = null;
+
+        function updateNoiseIndicator(noiseDetected) {
+            const indicator = document.getElementById('noise-indicator');
+            const container = document.getElementById('chart-container');
+            if (noiseDetected) {
+                indicator.classList.add('active');
+                container.classList.add('noise-active');
+                // 一定時間後に自動で非表示にするタイマーをリセット
+                if (noiseIndicatorTimer) {
+                    clearTimeout(noiseIndicatorTimer);
+                }
+                noiseIndicatorTimer = setTimeout(() => {
+                    indicator.classList.remove('active');
+                    container.classList.remove('noise-active');
+                }, 500);
+            }
+        }
+
+        function updateChart(relative, excludeDelta) {
+            // タイムスタンプを追加
+            const now = new Date();
+            const timeLabel = now.toLocaleTimeString('ja-JP', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit'
+            });
+            dataBuffer.labels.push(timeLabel);
+
+            // 各帯域のデータを追加
+            BAND_ORDER.forEach(band => {
+                const value = relative[band] || 0;
+                dataBuffer.datasets[band].push(value);
+            });
+
+            // 古いデータを削除
+            if (dataBuffer.labels.length > MAX_POINTS) {
+                dataBuffer.labels.shift();
+                BAND_ORDER.forEach(band => {
+                    dataBuffer.datasets[band].shift();
+                });
+            }
+
+            // グラフを更新
+            chart.data.labels = dataBuffer.labels;
+            BAND_ORDER.forEach((band, index) => {
+                chart.data.datasets[index].data = dataBuffer.datasets[band];
+                // Delta除外時はDeltaのデータセットを非表示に
+                chart.data.datasets[index].hidden = (excludeDelta && band === 'delta');
+            });
+            chart.update('none');
+        }
+
+        // 接続開始
+        connect();
+    </script>
+</body>
+</html>

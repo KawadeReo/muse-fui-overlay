@@ -1,20 +1,17 @@
-# OpenMuse Dependencies
+# Mind Monitor OSC Receiver Dependencies
 
 # GUI
 PyQt5>=5.15.0
-pyqtgraph>=0.12.0
 
 # OSC Communication
 python-osc>=1.8.0
 
-# Numerical Computing
-numpy>=1.20.0
+# Visualization
+pyqtgraph>=0.13.0
+numpy>=1.21.0
 
-# Configuration
-PyYAML>=6.0
+# 3D Graphics (for motion visualization)
+PyOpenGL>=3.1.0
 
-# Audio Feedback (optional, for future use)
-# pygame>=2.0.0  # Python 3.13以下が必要
-
-# Bluetooth (optional, for direct Muse connection)
-bleak>=0.20.0
+# WebSocket Server (for OBS overlay)
+aiohttp>=3.9.0
