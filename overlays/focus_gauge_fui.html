@@ -377,102 +377,6 @@
             text-shadow: 0 0 15px rgba(0, 255, 136, 0.8);
         }
 
-        /* 接続ステータス */
-        .connection-status {
-            position: fixed;
-            top: 20px;
-            right: 20px;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            font-family: var(--fui-font-mono);
-            font-size: 11px;
-            text-transform: uppercase;
-            letter-spacing: 2px;
-            padding: 8px 15px;
-            background: rgba(10, 10, 15, 0.8);
-            border: 1px solid rgba(255, 107, 53, 0.3);
-        }
-
-        .status-dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            animation: blink 1s ease-in-out infinite;
-        }
-
-        .connection-status.connected .status-dot {
-            background: var(--fui-success);
-            box-shadow: var(--fui-glow-success);
-        }
-
-        .connection-status.connected .status-text {
-            color: var(--fui-success);
-        }
-
-        .connection-status.disconnected .status-dot {
-            background: var(--fui-danger);
-            box-shadow: 0 0 10px rgba(255, 71, 87, 0.6);
-            animation: none;
-        }
-
-        .connection-status.disconnected .status-text {
-            color: var(--fui-danger);
-        }
-
-        /* タイムスタンプ */
-        .timestamp {
-            position: fixed;
-            bottom: 20px;
-            left: 20px;
-            font-family: var(--fui-font-mono);
-            font-size: 10px;
-            color: rgba(0, 212, 255, 0.6);
-            letter-spacing: 1px;
-        }
-
-        /* データラベル */
-        .data-labels {
-            position: fixed;
-            bottom: 20px;
-            right: 20px;
-            font-family: var(--fui-font-mono);
-            font-size: 9px;
-            color: rgba(255, 107, 53, 0.6);
-            text-align: right;
-            line-height: 1.6;
-        }
-
-        /* キャリブレーション状態 */
-        .calibration-status {
-            position: fixed;
-            top: 20px;
-            left: 20px;
-            font-family: var(--fui-font-mono);
-            font-size: 10px;
-            text-transform: uppercase;
-            letter-spacing: 1px;
-            padding: 5px 10px;
-            background: rgba(10, 10, 15, 0.8);
-            border: 1px solid rgba(136, 136, 136, 0.3);
-        }
-
-        .calibration-status.not-calibrated {
-            color: #888;
-            border-color: rgba(136, 136, 136, 0.3);
-        }
-
-        .calibration-status.measuring {
-            color: var(--fui-accent);
-            border-color: rgba(255, 217, 61, 0.5);
-            animation: blink 0.5s ease-in-out infinite;
-        }
-
-        .calibration-status.calibrated {
-            color: var(--fui-success);
-            border-color: rgba(0, 255, 136, 0.5);
-        }
-
         /* アニメーション */
         @keyframes rotate-slow {
             from {
@@ -536,15 +440,6 @@
     <div class="fui-grid-bg"></div>
     <div class="scanlines"></div>
 
-    <div class="connection-status disconnected" id="connectionStatus">
-        <div class="status-dot"></div>
-        <span class="status-text">OFFLINE</span>
-    </div>
-
-    <div class="calibration-status not-calibrated" id="calibrationStatus">
-        NOT CALIBRATED
-    </div>
-
     <div class="fui-container">
         <div class="fui-targeting-system">
             <!-- 同心円リング -->
@@ -594,13 +489,6 @@
         </div>
     </div>
 
-    <div class="timestamp" id="timestamp">--:--:--</div>
-
-    <div class="data-labels">
-        BETA/ALPHA+THETA RATIO<br>
-        REALTIME ANALYSIS
-    </div>
-
     <script>
         // URLパラメータでソリッドモードを切り替え
         // 使用方法: ?solid=1 で透過度0のリングを表示
@@ -637,21 +525,10 @@
         const progressBar = document.getElementById('progressBar');
         const focusValue = document.getElementById('focusValue');
         const focusLevel = document.getElementById('focusLevel');
-        const connectionStatus = document.getElementById('connectionStatus');
-        const timestampEl = document.getElementById('timestamp');
-        const calibrationStatus = document.getElementById('calibrationStatus');
 
         // プログレスバーの初期設定
         progressBar.style.strokeDasharray = CIRCUMFERENCE;
         progressBar.style.strokeDashoffset = CIRCUMFERENCE;
-
-        // タイムスタンプ更新
-        function updateTimestamp() {
-            const now = new Date();
-            timestampEl.textContent = now.toLocaleTimeString('en-US', { hour12: false });
-        }
-        setInterval(updateTimestamp, 1000);
-        updateTimestamp();
 
         // WebSocket接続
         let ws = null;
@@ -664,8 +541,6 @@
 
             ws.onopen = () => {
                 console.log('WebSocket connected');
-                connectionStatus.className = 'connection-status connected';
-                connectionStatus.querySelector('.status-text').textContent = 'ONLINE';
                 if (reconnectTimer) {
                     clearInterval(reconnectTimer);
                     reconnectTimer = null;
@@ -694,7 +569,6 @@
                             baselineRatio = data.baseline;
                             isMeasuringBaseline = data.isMeasuringBaseline || false;
                             baselineProgress = data.baselineProgress || 0;
-                            updateCalibrationStatus();
                         }
 
                         // ソリッドモード設定を更新
@@ -711,8 +585,6 @@
 
             ws.onclose = () => {
                 console.log('WebSocket disconnected');
-                connectionStatus.className = 'connection-status disconnected';
-                connectionStatus.querySelector('.status-text').textContent = 'OFFLINE';
                 scheduleReconnect();
             };
 
@@ -758,7 +630,6 @@
         function handleBaselineInfo(data) {
             baselineRatio = data.baseline;
             isMeasuringBaseline = data.isMeasuring;
-            updateCalibrationStatus();
         }
 
         function updateSolidRingsMode(enabled) {
@@ -766,21 +637,6 @@
                 document.body.classList.add('solid-rings');
             } else {
                 document.body.classList.remove('solid-rings');
-            }
-        }
-
-        function updateCalibrationStatus() {
-            if (!calibrationStatus) return;
-
-            if (isMeasuringBaseline) {
-                calibrationStatus.textContent = `CALIBRATING... ${Math.round(baselineProgress)}%`;
-                calibrationStatus.className = 'calibration-status measuring';
-            } else if (baselineRatio !== null) {
-                calibrationStatus.textContent = `CALIBRATED (${baselineRatio.toFixed(2)})`;
-                calibrationStatus.className = 'calibration-status calibrated';
-            } else {
-                calibrationStatus.textContent = 'NOT CALIBRATED';
-                calibrationStatus.className = 'calibration-status not-calibrated';
             }
         }
 
