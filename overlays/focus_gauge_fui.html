@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>集中度ゲージ - FUI Design</title>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --fui-bg: #0a0a0f;
+            --fui-primary: #ff6b35;
+            --fui-secondary: #00d4ff;
+            --fui-accent: #ffd93d;
+            --fui-success: #00ff88;
+            --fui-warning: #ff6b35;
+            --fui-danger: #ff4757;
+            --fui-glow-primary: 0 0 20px rgba(255, 107, 53, 0.6);
+            --fui-glow-secondary: 0 0 20px rgba(0, 212, 255, 0.6);
+            --fui-glow-success: 0 0 20px rgba(0, 255, 136, 0.6);
+            --fui-font-display: 'Orbitron', sans-serif;
+            --fui-font-mono: 'Share Tech Mono', monospace;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: transparent;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: var(--fui-font-mono);
+            overflow: hidden;
+        }
+
+        /* グリッド背景 */
+        .fui-grid-bg {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-image:
+                linear-gradient(rgba(255, 107, 53, 0.05) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255, 107, 53, 0.05) 1px, transparent 1px);
+            background-size: 40px 40px;
+            pointer-events: none;
+            z-index: -1;
+        }
+
+        /* スキャンライン効果 */
+        .scanlines {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: repeating-linear-gradient(
+                0deg,
+                transparent,
+                transparent 2px,
+                rgba(0, 0, 0, 0.03) 2px,
+                rgba(0, 0, 0, 0.03) 4px
+            );
+            pointer-events: none;
+            z-index: 1000;
+        }
+
+        /* メインコンテナ */
+        .fui-container {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 30px;
+        }
+
+        /* ターゲティングシステム */
+        .fui-targeting-system {
+            position: relative;
+            width: 320px;
+            height: 320px;
+        }
+
+        /* 同心円リング */
+        .ring {
+            position: absolute;
+            border: 2px solid var(--fui-primary);
+            border-radius: 50%;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+        }
+
+        .ring-outer {
+            width: 300px;
+            height: 300px;
+            opacity: 0.3;
+            border-style: dashed;
+            animation: rotate-slow 30s linear infinite;
+        }
+
+        .ring-middle {
+            width: 260px;
+            height: 260px;
+            opacity: 0.5;
+            box-shadow: var(--fui-glow-primary);
+        }
+
+        .ring-inner {
+            width: 220px;
+            height: 220px;
+            opacity: 1;
+        }
+
+        /* 十字線 */
+        .crosshair {
+            position: absolute;
+            background: var(--fui-secondary);
+            opacity: 0.6;
+        }
+
+        .crosshair-h {
+            width: 100%;
+            height: 1px;
+            top: 50%;
+            left: 0;
+            box-shadow: var(--fui-glow-secondary);
+        }
+
+        .crosshair-v {
+            width: 1px;
+            height: 100%;
+            left: 50%;
+            top: 0;
+            box-shadow: var(--fui-glow-secondary);
+        }
+
+        /* コーナーマーク */
+        .corner-mark {
+            position: absolute;
+            width: 30px;
+            height: 30px;
+            border: 2px solid var(--fui-secondary);
+            opacity: 0.8;
+        }
+
+        .corner-mark.tl {
+            top: 20px;
+            left: 20px;
+            border-right: none;
+            border-bottom: none;
+        }
+
+        .corner-mark.tr {
+            top: 20px;
+            right: 20px;
+            border-left: none;
+            border-bottom: none;
+        }
+
+        .corner-mark.bl {
+            bottom: 20px;
+            left: 20px;
+            border-right: none;
+            border-top: none;
+        }
+
+        .corner-mark.br {
+            bottom: 20px;
+            right: 20px;
+            border-left: none;
+            border-top: none;
+        }
+
+        /* シェブロン */
+        .chevron {
+            position: absolute;
+            color: var(--fui-primary);
+            font-size: 18px;
+            text-shadow: var(--fui-glow-primary);
+            animation: pulse-chevron 1.5s ease-in-out infinite;
+            font-family: var(--fui-font-mono);
+        }
+
+        .chevron-top {
+            top: 5px;
+            left: 50%;
+            transform: translateX(-50%);
+        }
+
+        .chevron-bottom {
+            bottom: 5px;
+            left: 50%;
+            transform: translateX(-50%);
+        }
+
+        .chevron-left {
+            left: 5px;
+            top: 50%;
+            transform: translateY(-50%);
+        }
+
+        .chevron-right {
+            right: 5px;
+            top: 50%;
+            transform: translateY(-50%);
+        }
+
+        /* メインプログレスリング (SVG) */
+        .progress-ring-container {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 180px;
+            height: 180px;
+        }
+
+        .progress-ring {
+            width: 100%;
+            height: 100%;
+            transform: rotate(-90deg);
+        }
+
+        .progress-ring-bg {
+            fill: none;
+            stroke: rgba(255, 107, 53, 0.15);
+            stroke-width: 8;
+        }
+
+        .progress-ring-bar {
+            fill: none;
+            stroke: var(--fui-primary);
+            stroke-width: 8;
+            stroke-linecap: round;
+            stroke-dasharray: 502;
+            stroke-dashoffset: 502;
+            transition: stroke-dashoffset 0.3s ease-out, stroke 0.3s ease-out;
+            filter: drop-shadow(0 0 8px rgba(255, 107, 53, 0.8));
+        }
+
+        /* 中央グロー */
+        .center-glow {
+            position: absolute;
+            width: 60px;
+            height: 60px;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: radial-gradient(
+                circle,
+                rgba(255, 255, 255, 0.9) 0%,
+                rgba(0, 212, 255, 0.6) 20%,
+                rgba(0, 212, 255, 0.2) 40%,
+                transparent 70%
+            );
+            border-radius: 50%;
+            opacity: 1;
+        }
+
+        /* 数値表示 */
+        .focus-value {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-family: var(--fui-font-display);
+            font-size: 32px;
+            font-weight: 900;
+            color: #fff;
+            text-shadow: 0 0 20px rgba(255, 255, 255, 0.5);
+            z-index: 10;
+        }
+
+        /* HUDパネル */
+        .hud-panel {
+            position: relative;
+            background: rgba(10, 10, 15, 0.85);
+            border: 1px solid rgba(255, 107, 53, 0.4);
+            padding: 15px 30px;
+            min-width: 280px;
+            text-align: center;
+        }
+
+        .hud-panel::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, var(--fui-primary), transparent);
+        }
+
+        .hud-panel::after {
+            content: '';
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, var(--fui-primary), transparent);
+        }
+
+        /* HUDコーナーブラケット */
+        .hud-panel .bracket {
+            position: absolute;
+            width: 15px;
+            height: 15px;
+            border: 2px solid var(--fui-primary);
+        }
+
+        .hud-panel .bracket.tl {
+            top: -2px;
+            left: -2px;
+            border-right: none;
+            border-bottom: none;
+        }
+
+        .hud-panel .bracket.tr {
+            top: -2px;
+            right: -2px;
+            border-left: none;
+            border-bottom: none;
+        }
+
+        .hud-panel .bracket.bl {
+            bottom: -2px;
+            left: -2px;
+            border-right: none;
+            border-top: none;
+        }
+
+        .hud-panel .bracket.br {
+            bottom: -2px;
+            right: -2px;
+            border-left: none;
+            border-top: none;
+        }
+
+        .panel-title {
+            font-family: var(--fui-font-display);
+            font-size: 10px;
+            color: var(--fui-primary);
+            text-transform: uppercase;
+            letter-spacing: 4px;
+            margin-bottom: 8px;
+        }
+
+        .focus-level {
+            font-family: var(--fui-font-display);
+            font-size: 18px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            transition: color 0.3s ease, text-shadow 0.3s ease;
+        }
+
+        .focus-level.low {
+            color: var(--fui-danger);
+            text-shadow: 0 0 15px rgba(255, 71, 87, 0.8);
+        }
+
+        .focus-level.medium {
+            color: var(--fui-warning);
+            text-shadow: 0 0 15px rgba(255, 107, 53, 0.8);
+        }
+
+        .focus-level.high {
+            color: var(--fui-success);
+            text-shadow: 0 0 15px rgba(0, 255, 136, 0.8);
+        }
+
+        /* 接続ステータス */
+        .connection-status {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-family: var(--fui-font-mono);
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            padding: 8px 15px;
+            background: rgba(10, 10, 15, 0.8);
+            border: 1px solid rgba(255, 107, 53, 0.3);
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            animation: blink 1s ease-in-out infinite;
+        }
+
+        .connection-status.connected .status-dot {
+            background: var(--fui-success);
+            box-shadow: var(--fui-glow-success);
+        }
+
+        .connection-status.connected .status-text {
+            color: var(--fui-success);
+        }
+
+        .connection-status.disconnected .status-dot {
+            background: var(--fui-danger);
+            box-shadow: 0 0 10px rgba(255, 71, 87, 0.6);
+            animation: none;
+        }
+
+        .connection-status.disconnected .status-text {
+            color: var(--fui-danger);
+        }
+
+        /* タイムスタンプ */
+        .timestamp {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            font-family: var(--fui-font-mono);
+            font-size: 10px;
+            color: rgba(0, 212, 255, 0.6);
+            letter-spacing: 1px;
+        }
+
+        /* データラベル */
+        .data-labels {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            font-family: var(--fui-font-mono);
+            font-size: 9px;
+            color: rgba(255, 107, 53, 0.6);
+            text-align: right;
+            line-height: 1.6;
+        }
+
+        /* キャリブレーション状態 */
+        .calibration-status {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            font-family: var(--fui-font-mono);
+            font-size: 10px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            padding: 5px 10px;
+            background: rgba(10, 10, 15, 0.8);
+            border: 1px solid rgba(136, 136, 136, 0.3);
+        }
+
+        .calibration-status.not-calibrated {
+            color: #888;
+            border-color: rgba(136, 136, 136, 0.3);
+        }
+
+        .calibration-status.measuring {
+            color: var(--fui-accent);
+            border-color: rgba(255, 217, 61, 0.5);
+            animation: blink 0.5s ease-in-out infinite;
+        }
+
+        .calibration-status.calibrated {
+            color: var(--fui-success);
+            border-color: rgba(0, 255, 136, 0.5);
+        }
+
+        /* アニメーション */
+        @keyframes rotate-slow {
+            from {
+                transform: translate(-50%, -50%) rotate(0deg);
+            }
+            to {
+                transform: translate(-50%, -50%) rotate(360deg);
+            }
+        }
+
+        @keyframes pulse {
+            0%, 100% {
+                opacity: 0.7;
+                transform: translate(-50%, -50%) scale(1);
+            }
+            50% {
+                opacity: 1;
+                transform: translate(-50%, -50%) scale(1.02);
+            }
+        }
+
+        @keyframes pulse-chevron {
+            0%, 100% {
+                opacity: 0.4;
+            }
+            50% {
+                opacity: 1;
+            }
+        }
+
+        @keyframes glow-pulse {
+            0%, 100% {
+                opacity: 0.6;
+                transform: translate(-50%, -50%) scale(1);
+            }
+            50% {
+                opacity: 1;
+                transform: translate(-50%, -50%) scale(1.1);
+            }
+        }
+
+        @keyframes blink {
+            0%, 100% {
+                opacity: 1;
+            }
+            50% {
+                opacity: 0.4;
+            }
+        }
+
+        /* ソリッドリングモード - 完全に不透明 */
+        body.solid-rings .fui-targeting-system {
+            background: #0a0a0f;
+            border-radius: 50%;
+        }
+
+    </style>
+</head>
+
+<body>
+    <div class="fui-grid-bg"></div>
+    <div class="scanlines"></div>
+
+    <div class="connection-status disconnected" id="connectionStatus">
+        <div class="status-dot"></div>
+        <span class="status-text">OFFLINE</span>
+    </div>
+
+    <div class="calibration-status not-calibrated" id="calibrationStatus">
+        NOT CALIBRATED
+    </div>
+
+    <div class="fui-container">
+        <div class="fui-targeting-system">
+            <!-- 同心円リング -->
+            <div class="ring ring-outer"></div>
+            <div class="ring ring-middle"></div>
+            <div class="ring ring-inner"></div>
+
+            <!-- 十字線 -->
+            <div class="crosshair crosshair-h"></div>
+            <div class="crosshair crosshair-v"></div>
+
+            <!-- コーナーマーク -->
+            <div class="corner-mark tl"></div>
+            <div class="corner-mark tr"></div>
+            <div class="corner-mark bl"></div>
+            <div class="corner-mark br"></div>
+
+            <!-- シェブロン -->
+            <div class="chevron chevron-top">&#8896;&#8896;</div>
+            <div class="chevron chevron-bottom">&#8897;&#8897;</div>
+            <div class="chevron chevron-left">&#8810;</div>
+            <div class="chevron chevron-right">&#8811;</div>
+
+            <!-- プログレスリング -->
+            <div class="progress-ring-container">
+                <svg class="progress-ring" viewBox="0 0 180 180">
+                    <circle class="progress-ring-bg" cx="90" cy="90" r="80" />
+                    <circle class="progress-ring-bar" id="progressBar" cx="90" cy="90" r="80" />
+                </svg>
+            </div>
+
+            <!-- 中央グロー -->
+            <div class="center-glow"></div>
+
+            <!-- 数値表示 -->
+            <div class="focus-value" id="focusValue">0%</div>
+        </div>
+
+        <!-- HUDパネル -->
+        <div class="hud-panel">
+            <div class="bracket tl"></div>
+            <div class="bracket tr"></div>
+            <div class="bracket bl"></div>
+            <div class="bracket br"></div>
+            <div class="panel-title">Focus Level</div>
+            <div class="focus-level" id="focusLevel">STANDBY</div>
+        </div>
+    </div>
+
+    <div class="timestamp" id="timestamp">--:--:--</div>
+
+    <div class="data-labels">
+        BETA/ALPHA+THETA RATIO<br>
+        REALTIME ANALYSIS
+    </div>
+
+    <script>
+        // URLパラメータでソリッドモードを切り替え
+        // 使用方法: ?solid=1 で透過度0のリングを表示
+        const urlParams = new URLSearchParams(window.location.search);
+        if (urlParams.get('solid') === '1') {
+            document.body.classList.add('solid-rings');
+        }
+
+        const WS_URL = 'ws://localhost:8765/ws';
+        const RECONNECT_INTERVAL = 3000;
+
+        // 集中度計算のスケーリング設定（フォールバック用固定閾値）
+        const FOCUS_MIN = 0.3;
+        const FOCUS_MAX = 3.0;
+
+        // ベースライン正規化の範囲設定
+        const BASELINE_RANGE_MIN = 0.5;  // ベースライン比率の下限（50%）
+        const BASELINE_RANGE_MAX = 2.0;  // ベースライン比率の上限（200%）
+        const BASELINE_RANGE = BASELINE_RANGE_MAX - BASELINE_RANGE_MIN;
+
+        // スムージング設定
+        let smoothedFocus = 0;
+        const SMOOTHING_FACTOR = 0.7;
+
+        // ベースライン関連
+        let baselineRatio = null;
+        let isMeasuringBaseline = false;
+        let baselineProgress = 0;
+
+        // SVG円周計算（r=80の円周）
+        const CIRCUMFERENCE = 2 * Math.PI * 80;
+
+        // DOM要素
+        const progressBar = document.getElementById('progressBar');
+        const focusValue = document.getElementById('focusValue');
+        const focusLevel = document.getElementById('focusLevel');
+        const connectionStatus = document.getElementById('connectionStatus');
+        const timestampEl = document.getElementById('timestamp');
+        const calibrationStatus = document.getElementById('calibrationStatus');
+
+        // プログレスバーの初期設定
+        progressBar.style.strokeDasharray = CIRCUMFERENCE;
+        progressBar.style.strokeDashoffset = CIRCUMFERENCE;
+
+        // タイムスタンプ更新
+        function updateTimestamp() {
+            const now = new Date();
+            timestampEl.textContent = now.toLocaleTimeString('en-US', { hour12: false });
+        }
+        setInterval(updateTimestamp, 1000);
+        updateTimestamp();
+
+        // WebSocket接続
+        let ws = null;
+        let reconnectTimer = null;
+
+        function connect() {
+            if (ws && ws.readyState === WebSocket.OPEN) return;
+
+            ws = new WebSocket(WS_URL);
+
+            ws.onopen = () => {
+                console.log('WebSocket connected');
+                connectionStatus.className = 'connection-status connected';
+                connectionStatus.querySelector('.status-text').textContent = 'ONLINE';
+                if (reconnectTimer) {
+                    clearInterval(reconnectTimer);
+                    reconnectTimer = null;
+                }
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+
+                    // 設定メッセージの処理
+                    if (data.type === 'settings') {
+                        updateSolidRingsMode(data.solidRings);
+                        return;
+                    }
+
+                    // ベースライン情報の処理
+                    if (data.type === 'baseline_info') {
+                        handleBaselineInfo(data);
+                        return;
+                    }
+
+                    if (data.type === 'band_power' && data.relative) {
+                        // ベースライン情報を更新（band_powerメッセージにも含まれる）
+                        if (data.baseline !== undefined) {
+                            baselineRatio = data.baseline;
+                            isMeasuringBaseline = data.isMeasuringBaseline || false;
+                            baselineProgress = data.baselineProgress || 0;
+                            updateCalibrationStatus();
+                        }
+
+                        // ソリッドモード設定を更新
+                        if (data.solidRings !== undefined) {
+                            updateSolidRingsMode(data.solidRings);
+                        }
+
+                        updateGauge(data.relative);
+                    }
+                } catch (e) {
+                    console.error('Parse error:', e);
+                }
+            };
+
+            ws.onclose = () => {
+                console.log('WebSocket disconnected');
+                connectionStatus.className = 'connection-status disconnected';
+                connectionStatus.querySelector('.status-text').textContent = 'OFFLINE';
+                scheduleReconnect();
+            };
+
+            ws.onerror = (error) => {
+                console.error('WebSocket error:', error);
+                ws.close();
+            };
+        }
+
+        function scheduleReconnect() {
+            if (!reconnectTimer) {
+                reconnectTimer = setInterval(() => {
+                    console.log('Attempting to reconnect...');
+                    connect();
+                }, RECONNECT_INTERVAL);
+            }
+        }
+
+        function calculateFocus(relative) {
+            const beta = relative.beta || 0;
+            const alpha = relative.alpha || 0;
+            const theta = relative.theta || 0;
+
+            const denominator = alpha + theta;
+            if (denominator === 0) return 0;
+
+            const ratio = beta / denominator;
+
+            // ベースラインがある場合は個人化された計算
+            if (baselineRatio !== null && baselineRatio > 0) {
+                // ベースラインを1.0として正規化
+                const normalizedRatio = ratio / baselineRatio;
+                // BASELINE_RANGE_MIN〜BASELINE_RANGE_MAXの範囲を0〜100%にマッピング
+                const normalized = (normalizedRatio - BASELINE_RANGE_MIN) / BASELINE_RANGE;
+                return Math.max(0, Math.min(100, normalized * 100));
+            }
+
+            // フォールバック: 固定閾値を使用
+            const normalized = (ratio - FOCUS_MIN) / (FOCUS_MAX - FOCUS_MIN);
+            return Math.max(0, Math.min(100, normalized * 100));
+        }
+
+        function handleBaselineInfo(data) {
+            baselineRatio = data.baseline;
+            isMeasuringBaseline = data.isMeasuring;
+            updateCalibrationStatus();
+        }
+
+        function updateSolidRingsMode(enabled) {
+            if (enabled) {
+                document.body.classList.add('solid-rings');
+            } else {
+                document.body.classList.remove('solid-rings');
+            }
+        }
+
+        function updateCalibrationStatus() {
+            if (!calibrationStatus) return;
+
+            if (isMeasuringBaseline) {
+                calibrationStatus.textContent = `CALIBRATING... ${Math.round(baselineProgress)}%`;
+                calibrationStatus.className = 'calibration-status measuring';
+            } else if (baselineRatio !== null) {
+                calibrationStatus.textContent = `CALIBRATED (${baselineRatio.toFixed(2)})`;
+                calibrationStatus.className = 'calibration-status calibrated';
+            } else {
+                calibrationStatus.textContent = 'NOT CALIBRATED';
+                calibrationStatus.className = 'calibration-status not-calibrated';
+            }
+        }
+
+        function updateGauge(relative) {
+            const rawFocus = calculateFocus(relative);
+
+            // スムージング適用
+            smoothedFocus = smoothedFocus + (rawFocus - smoothedFocus) * SMOOTHING_FACTOR;
+            const focusPercent = Math.round(smoothedFocus);
+
+            // SVGプログレスバーを更新
+            const offset = CIRCUMFERENCE - (focusPercent / 100) * CIRCUMFERENCE;
+            progressBar.style.strokeDashoffset = offset;
+
+            // 色の更新
+            let strokeColor, levelText, levelClass;
+            if (focusPercent < 33) {
+                strokeColor = '#ff4757';
+                levelText = 'LOW FOCUS';
+                levelClass = 'low';
+            } else if (focusPercent < 67) {
+                strokeColor = '#ff6b35';
+                levelText = 'MODERATE';
+                levelClass = 'medium';
+            } else {
+                strokeColor = '#00ff88';
+                levelText = 'HIGH FOCUS';
+                levelClass = 'high';
+            }
+
+            progressBar.style.stroke = strokeColor;
+            progressBar.style.filter = `drop-shadow(0 0 10px ${strokeColor})`;
+
+            // 数値を更新
+            focusValue.textContent = focusPercent + '%';
+
+            // 集中レベルテキストを更新
+            focusLevel.textContent = levelText;
+            focusLevel.className = 'focus-level ' + levelClass;
+        }
+
+        // 接続開始
+        connect();
+    </script>
+</body>
+
+</html>

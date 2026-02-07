@@ -1,0 +1,1136 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neural Hologram - FUI</title>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap"
+        rel="stylesheet">
+    <style>
+        /* ========================================
+           FUI CSS変数
+        ======================================== */
+        :root {
+            /* 帯域カラー */
+            --band-delta: #3b82f6;
+            --band-theta: #22d3ee;
+            --band-alpha: #22c55e;
+            --band-beta: #f97316;
+            --band-gamma: #ef4444;
+
+            /* FUIカラー */
+            --fui-primary: #ff6b35;
+            --fui-secondary: #00d4ff;
+            --fui-bg-dark: rgba(10, 10, 15, 0.85);
+            --fui-border: rgba(255, 107, 53, 0.4);
+
+            /* グロー */
+            --glow-primary: 0 0 10px rgba(255, 107, 53, 0.6);
+            --glow-secondary: 0 0 10px rgba(0, 212, 255, 0.6);
+
+            /* フォント */
+            --font-display: 'Orbitron', sans-serif;
+            --font-mono: 'Share Tech Mono', 'Consolas', monospace;
+        }
+
+        /* ========================================
+           ベーススタイル
+        ======================================== */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: transparent;
+            font-family: var(--font-mono);
+            color: #fff;
+            overflow: hidden;
+        }
+
+        /* ========================================
+           メインコンテナ
+        ======================================== */
+        .fui-container {
+            position: relative;
+            width: 360px;
+            height: 220px;
+            background: var(--fui-bg-dark);
+            border: 1px solid var(--fui-border);
+            overflow: hidden;
+        }
+
+        /* 上部グローライン */
+        .fui-container::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 2px;
+            background: linear-gradient(90deg,
+                    transparent,
+                    var(--fui-primary),
+                    var(--fui-secondary),
+                    var(--fui-primary),
+                    transparent);
+            z-index: 100;
+        }
+
+        /* コーナーブラケット */
+        .corner {
+            position: absolute;
+            width: 12px;
+            height: 12px;
+            z-index: 50;
+        }
+
+        .corner::before,
+        .corner::after {
+            content: '';
+            position: absolute;
+            background: var(--fui-primary);
+            box-shadow: var(--glow-primary);
+        }
+
+        .corner-tl {
+            top: 0;
+            left: 0;
+        }
+
+        .corner-tl::before {
+            width: 12px;
+            height: 2px;
+            top: 0;
+            left: 0;
+        }
+
+        .corner-tl::after {
+            width: 2px;
+            height: 12px;
+            top: 0;
+            left: 0;
+        }
+
+        .corner-tr {
+            top: 0;
+            right: 0;
+        }
+
+        .corner-tr::before {
+            width: 12px;
+            height: 2px;
+            top: 0;
+            right: 0;
+        }
+
+        .corner-tr::after {
+            width: 2px;
+            height: 12px;
+            top: 0;
+            right: 0;
+        }
+
+        .corner-bl {
+            bottom: 0;
+            left: 0;
+        }
+
+        .corner-bl::before {
+            width: 12px;
+            height: 2px;
+            bottom: 0;
+            left: 0;
+        }
+
+        .corner-bl::after {
+            width: 2px;
+            height: 12px;
+            bottom: 0;
+            left: 0;
+        }
+
+        .corner-br {
+            bottom: 0;
+            right: 0;
+        }
+
+        .corner-br::before {
+            width: 12px;
+            height: 2px;
+            bottom: 0;
+            right: 0;
+        }
+
+        .corner-br::after {
+            width: 2px;
+            height: 12px;
+            bottom: 0;
+            right: 0;
+        }
+
+        /* スキャンライン */
+        .scanline {
+            position: absolute;
+            left: 0;
+            right: 0;
+            height: 2px;
+            background: linear-gradient(90deg,
+                    transparent 0%,
+                    rgba(0, 212, 255, 0.4) 50%,
+                    transparent 100%);
+            animation: scanline-move 4s linear infinite;
+            pointer-events: none;
+            z-index: 90;
+        }
+
+        @keyframes scanline-move {
+            0% {
+                top: 0;
+                opacity: 0;
+            }
+
+            10% {
+                opacity: 1;
+            }
+
+            90% {
+                opacity: 1;
+            }
+
+            100% {
+                top: 100%;
+                opacity: 0;
+            }
+        }
+
+        /* ========================================
+           メインレイアウト
+        ======================================== */
+        .main-content {
+            display: flex;
+            height: calc(100% - 28px);
+            padding: 8px;
+            gap: 10px;
+        }
+
+        /* ========================================
+           左側: 帯域バーインジケーター
+        ======================================== */
+        .band-indicators {
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            width: 100px;
+            padding: 4px 0;
+        }
+
+        .band-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            height: 28px;
+        }
+
+        .band-label {
+            font-family: var(--font-display);
+            font-size: 11px;
+            font-weight: 700;
+            width: 16px;
+            text-transform: uppercase;
+        }
+
+        .band-bar-container {
+            flex: 1;
+            height: 8px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 1px;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .band-bar {
+            height: 100%;
+            width: 0%;
+            border-radius: 1px;
+            transition: width 0.3s ease-out;
+            position: relative;
+        }
+
+        .band-bar::after {
+            content: '';
+            position: absolute;
+            right: 0;
+            top: 0;
+            bottom: 0;
+            width: 4px;
+            background: rgba(255, 255, 255, 0.8);
+            filter: blur(2px);
+        }
+
+        .band-value {
+            font-family: var(--font-mono);
+            font-size: 9px;
+            width: 28px;
+            text-align: right;
+            opacity: 0.8;
+        }
+
+        /* 帯域別カラー */
+        .band-delta .band-label {
+            color: var(--band-delta);
+            text-shadow: 0 0 8px var(--band-delta);
+        }
+
+        .band-delta .band-bar {
+            background: linear-gradient(90deg, rgba(59, 130, 246, 0.3), var(--band-delta));
+            box-shadow: 0 0 8px var(--band-delta);
+        }
+
+        .band-theta .band-label {
+            color: var(--band-theta);
+            text-shadow: 0 0 8px var(--band-theta);
+        }
+
+        .band-theta .band-bar {
+            background: linear-gradient(90deg, rgba(34, 211, 238, 0.3), var(--band-theta));
+            box-shadow: 0 0 8px var(--band-theta);
+        }
+
+        .band-alpha .band-label {
+            color: var(--band-alpha);
+            text-shadow: 0 0 8px var(--band-alpha);
+        }
+
+        .band-alpha .band-bar {
+            background: linear-gradient(90deg, rgba(34, 197, 94, 0.3), var(--band-alpha));
+            box-shadow: 0 0 8px var(--band-alpha);
+        }
+
+        .band-beta .band-label {
+            color: var(--band-beta);
+            text-shadow: 0 0 8px var(--band-beta);
+        }
+
+        .band-beta .band-bar {
+            background: linear-gradient(90deg, rgba(249, 115, 22, 0.3), var(--band-beta));
+            box-shadow: 0 0 8px var(--band-beta);
+        }
+
+        .band-gamma .band-label {
+            color: var(--band-gamma);
+            text-shadow: 0 0 8px var(--band-gamma);
+        }
+
+        .band-gamma .band-bar {
+            background: linear-gradient(90deg, rgba(239, 68, 68, 0.3), var(--band-gamma));
+            box-shadow: 0 0 8px var(--band-gamma);
+        }
+
+        /* ========================================
+           右側: 3D波形エリア
+        ======================================== */
+        .wave-container {
+            flex: 1;
+            position: relative;
+            perspective: 400px;
+        }
+
+        .wave-wrapper {
+            width: 100%;
+            height: 100%;
+            transform: perspective(300px) rotateX(15deg);
+            transform-origin: center bottom;
+            position: relative;
+        }
+
+        /* グリッド背景 */
+        .wave-grid {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-image:
+                linear-gradient(rgba(255, 107, 53, 0.2) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255, 107, 53, 0.2) 1px, transparent 1px);
+            background-size: 20px 20px;
+            opacity: 0.4;
+        }
+
+        .wave-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* 波形のグローオーバーレイ */
+        .wave-glow {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            height: 60%;
+            background: linear-gradient(to top,
+                    rgba(0, 212, 255, 0.1),
+                    transparent);
+            pointer-events: none;
+        }
+
+        /* ========================================
+           下部: ステータスバー
+        ======================================== */
+        .status-bar {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            height: 28px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 10px;
+            background: rgba(0, 0, 0, 0.5);
+            border-top: 1px solid rgba(255, 107, 53, 0.3);
+        }
+
+        .data-stream {
+            font-family: var(--font-mono);
+            font-size: 9px;
+            color: var(--fui-secondary);
+            opacity: 0.7;
+            overflow: hidden;
+            width: 80px;
+        }
+
+        .stream-text {
+            display: inline-block;
+            white-space: nowrap;
+            animation: stream-scroll 8s linear infinite;
+        }
+
+        @keyframes stream-scroll {
+            0% {
+                transform: translateX(0);
+            }
+
+            100% {
+                transform: translateX(-50%);
+            }
+        }
+
+        .status-center {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .status-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--band-gamma);
+            box-shadow: 0 0 8px var(--band-gamma);
+            animation: pulse-dot 1.5s ease-in-out infinite;
+        }
+
+        .status-dot.connected {
+            background: var(--band-alpha);
+            box-shadow: 0 0 8px var(--band-alpha);
+        }
+
+        @keyframes pulse-dot {
+
+            0%,
+            100% {
+                opacity: 0.6;
+            }
+
+            50% {
+                opacity: 1;
+            }
+        }
+
+        .status-text {
+            font-family: var(--font-display);
+            font-size: 8px;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+        }
+
+        .status-text.offline {
+            color: var(--band-gamma);
+        }
+
+        .status-text.online {
+            color: var(--band-alpha);
+        }
+
+        .timestamp {
+            font-family: var(--font-mono);
+            font-size: 10px;
+            color: var(--fui-secondary);
+            text-shadow: var(--glow-secondary);
+        }
+
+        /* チャンネル切り替えボタン */
+        .channel-toggle {
+            padding: 2px 8px;
+            background: rgba(255, 107, 53, 0.2);
+            border: 1px solid var(--fui-border);
+            cursor: pointer;
+            transition: all 0.2s ease;
+            user-select: none;
+        }
+
+        .channel-toggle:hover {
+            background: rgba(255, 107, 53, 0.4);
+            box-shadow: var(--glow-primary);
+        }
+
+        .channel-toggle:active {
+            transform: scale(0.95);
+        }
+
+        .channel-label {
+            font-family: var(--font-display);
+            font-size: 9px;
+            font-weight: 700;
+            letter-spacing: 1px;
+            color: var(--fui-primary);
+            text-shadow: var(--glow-primary);
+        }
+
+        .channel-toggle.posterior .channel-label {
+            color: var(--fui-secondary);
+            text-shadow: var(--glow-secondary);
+        }
+
+        .channel-toggle.posterior {
+            background: rgba(0, 212, 255, 0.2);
+            border-color: rgba(0, 212, 255, 0.4);
+        }
+
+        /* ========================================
+           グリッチ・ノイズ効果
+        ======================================== */
+        .noise-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            pointer-events: none;
+            opacity: 0;
+            z-index: 200;
+            mix-blend-mode: screen;
+        }
+
+        .noise-overlay.active {
+            opacity: 1;
+        }
+
+        /* RGBシフト効果 */
+        .rgb-shift {
+            animation: rgb-glitch 0.1s linear infinite;
+        }
+
+        @keyframes rgb-glitch {
+            0% {
+                text-shadow: -2px 0 #ff0000, 2px 0 #00ffff;
+                filter: none;
+            }
+
+            25% {
+                text-shadow: 2px 0 #ff0000, -2px 0 #00ffff;
+                filter: hue-rotate(10deg);
+            }
+
+            50% {
+                text-shadow: -1px 1px #ff0000, 1px -1px #00ffff;
+                filter: hue-rotate(-10deg);
+            }
+
+            75% {
+                text-shadow: 1px -1px #ff0000, -1px 1px #00ffff;
+                filter: saturate(1.5);
+            }
+
+            100% {
+                text-shadow: -2px 0 #ff0000, 2px 0 #00ffff;
+                filter: none;
+            }
+        }
+
+        /* スキャンラインノイズ */
+        .noise-lines {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: repeating-linear-gradient(0deg,
+                    transparent,
+                    transparent 2px,
+                    rgba(255, 71, 87, 0.1) 2px,
+                    rgba(255, 71, 87, 0.1) 4px);
+            animation: noise-scroll 0.1s linear infinite;
+        }
+
+        @keyframes noise-scroll {
+            0% {
+                transform: translateY(0);
+            }
+
+            100% {
+                transform: translateY(4px);
+            }
+        }
+
+        /* グリッチブロック */
+        .glitch-block {
+            position: absolute;
+            background: rgba(255, 71, 87, 0.3);
+            animation: glitch-flash 0.15s linear infinite;
+        }
+
+        @keyframes glitch-flash {
+
+            0%,
+            100% {
+                opacity: 0;
+            }
+
+            50% {
+                opacity: 1;
+            }
+        }
+
+        /* ノイズインジケーター */
+        .noise-indicator {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            display: none;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 16px;
+            background: rgba(10, 10, 15, 0.95);
+            border: 1px solid var(--band-gamma);
+            box-shadow: 0 0 20px rgba(239, 68, 68, 0.5);
+            z-index: 210;
+        }
+
+        .noise-indicator.active {
+            display: flex;
+            animation: indicator-glitch 0.15s linear infinite;
+        }
+
+        @keyframes indicator-glitch {
+
+            0%,
+            90%,
+            100% {
+                transform: translate(-50%, -50%);
+            }
+
+            92% {
+                transform: translate(-52%, -49%);
+            }
+
+            94% {
+                transform: translate(-48%, -51%);
+            }
+
+            96% {
+                transform: translate(-51%, -48%);
+            }
+
+            98% {
+                transform: translate(-49%, -52%);
+            }
+        }
+
+        .noise-icon {
+            font-size: 14px;
+            color: #ffd93d;
+            text-shadow: 0 0 10px #ffd93d;
+        }
+
+        .noise-label {
+            font-family: var(--font-display);
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 2px;
+            color: var(--band-gamma);
+            text-shadow: 0 0 10px var(--band-gamma);
+        }
+
+        /* ノイズ時のコンテナ効果 */
+        .fui-container.noise-active {
+            animation: container-shake 0.1s linear infinite;
+        }
+
+        @keyframes container-shake {
+
+            0%,
+            100% {
+                transform: translate(0);
+            }
+
+            25% {
+                transform: translate(-1px, 1px);
+            }
+
+            50% {
+                transform: translate(1px, -1px);
+            }
+
+            75% {
+                transform: translate(-1px, -1px);
+            }
+        }
+
+        /* ========================================
+           レスポンシブ微調整
+        ======================================== */
+        @media (max-width: 400px) {
+            .fui-container {
+                width: 300px;
+                height: 180px;
+            }
+
+            .band-indicators {
+                width: 80px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div class="fui-container" id="fuiContainer">
+        <!-- スキャンライン -->
+        <div class="scanline"></div>
+
+        <!-- コーナーブラケット -->
+        <div class="corner corner-tl"></div>
+        <div class="corner corner-tr"></div>
+        <div class="corner corner-bl"></div>
+        <div class="corner corner-br"></div>
+
+        <!-- メインコンテンツ -->
+        <div class="main-content">
+            <!-- 左側: 帯域バーインジケーター -->
+            <div class="band-indicators">
+                <div class="band-row band-delta">
+                    <span class="band-label">δ</span>
+                    <div class="band-bar-container">
+                        <div class="band-bar" id="barDelta"></div>
+                    </div>
+                    <span class="band-value" id="valDelta">0%</span>
+                </div>
+                <div class="band-row band-theta">
+                    <span class="band-label">θ</span>
+                    <div class="band-bar-container">
+                        <div class="band-bar" id="barTheta"></div>
+                    </div>
+                    <span class="band-value" id="valTheta">0%</span>
+                </div>
+                <div class="band-row band-alpha">
+                    <span class="band-label">α</span>
+                    <div class="band-bar-container">
+                        <div class="band-bar" id="barAlpha"></div>
+                    </div>
+                    <span class="band-value" id="valAlpha">0%</span>
+                </div>
+                <div class="band-row band-beta">
+                    <span class="band-label">β</span>
+                    <div class="band-bar-container">
+                        <div class="band-bar" id="barBeta"></div>
+                    </div>
+                    <span class="band-value" id="valBeta">0%</span>
+                </div>
+                <div class="band-row band-gamma">
+                    <span class="band-label">γ</span>
+                    <div class="band-bar-container">
+                        <div class="band-bar" id="barGamma"></div>
+                    </div>
+                    <span class="band-value" id="valGamma">0%</span>
+                </div>
+            </div>
+
+            <!-- 右側: 3D波形エリア -->
+            <div class="wave-container">
+                <div class="wave-wrapper">
+                    <div class="wave-grid"></div>
+                    <canvas class="wave-canvas" id="waveCanvas"></canvas>
+                    <div class="wave-glow"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 下部: ステータスバー -->
+        <div class="status-bar">
+            <div class="channel-toggle" id="channelToggle" title="クリックでチャンネル切り替え">
+                <span class="channel-label" id="channelLabel">ALL</span>
+            </div>
+            <div class="status-center">
+                <div class="status-dot" id="statusDot"></div>
+                <span class="status-text offline" id="statusText">OFFLINE</span>
+            </div>
+            <div class="timestamp" id="timestamp">--:--:--</div>
+        </div>
+
+        <!-- ノイズオーバーレイ -->
+        <div class="noise-overlay" id="noiseOverlay">
+            <div class="noise-lines"></div>
+            <div class="glitch-block" style="top: 20%; left: 10%; width: 30%; height: 3px;"></div>
+            <div class="glitch-block" style="top: 45%; left: 50%; width: 40%; height: 2px;"></div>
+            <div class="glitch-block" style="top: 70%; left: 5%; width: 25%; height: 4px;"></div>
+        </div>
+
+        <!-- ノイズインジケーター -->
+        <div class="noise-indicator" id="noiseIndicator">
+            <span class="noise-icon">⚠</span>
+            <span class="noise-label">NOISE</span>
+        </div>
+    </div>
+
+    <script>
+        const WS_URL = 'ws://localhost:8765/ws';
+        const MAX_POINTS = 60;
+        const RECONNECT_INTERVAL = 3000;
+
+        // 帯域設定
+        const BANDS = ['delta', 'theta', 'alpha', 'beta', 'gamma'];
+        const BAND_COLORS = {
+            delta: { fill: 'rgba(59, 130, 246, 0.8)', stroke: '#3b82f6' },
+            theta: { fill: 'rgba(34, 211, 238, 0.8)', stroke: '#22d3ee' },
+            alpha: { fill: 'rgba(34, 197, 94, 0.8)', stroke: '#22c55e' },
+            beta: { fill: 'rgba(249, 115, 22, 0.8)', stroke: '#f97316' },
+            gamma: { fill: 'rgba(239, 68, 68, 0.8)', stroke: '#ef4444' }
+        };
+
+        // データバッファ
+        const waveData = {};
+        BANDS.forEach(band => waveData[band] = []);
+
+        // チャンネルモード: 'all' = 全チャンネル, 'posterior' = 後頭部のみ（TP9/TP10）
+        let channelMode = 'all';
+
+        // DOM要素
+        const canvas = document.getElementById('waveCanvas');
+        const ctx = canvas.getContext('2d');
+        const fuiContainer = document.getElementById('fuiContainer');
+        const noiseOverlay = document.getElementById('noiseOverlay');
+        const noiseIndicator = document.getElementById('noiseIndicator');
+        const statusDot = document.getElementById('statusDot');
+        const statusText = document.getElementById('statusText');
+        const timestampEl = document.getElementById('timestamp');
+        const channelToggle = document.getElementById('channelToggle');
+        const channelLabel = document.getElementById('channelLabel');
+
+        // チャンネルモード切り替え
+        channelToggle.addEventListener('click', () => {
+            if (channelMode === 'all') {
+                channelMode = 'posterior';
+                channelLabel.textContent = 'TP9/10';
+                channelToggle.classList.add('posterior');
+            } else {
+                channelMode = 'all';
+                channelLabel.textContent = 'ALL';
+                channelToggle.classList.remove('posterior');
+            }
+            // バッファをクリアして新しいモードで再開
+            BANDS.forEach(band => waveData[band] = []);
+        });
+
+        // Canvas サイズ調整
+        function resizeCanvas() {
+            // wave-containerからサイズを取得（3D変換の影響を避ける）
+            const container = document.querySelector('.wave-container');
+            const rect = container.getBoundingClientRect();
+            canvas.width = rect.width;
+            canvas.height = rect.height;
+        }
+        // DOM完全読み込み後にサイズ設定
+        setTimeout(resizeCanvas, 100);
+        window.addEventListener('resize', resizeCanvas);
+
+        // タイムスタンプ更新
+        function updateTimestamp() {
+            const now = new Date();
+            timestampEl.textContent = now.toLocaleTimeString('ja-JP', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: false
+            });
+        }
+        setInterval(updateTimestamp, 1000);
+        updateTimestamp();
+
+        // データストリーム更新（要素が存在する場合のみ）
+        function updateDataStream() {
+            const streamEl = document.getElementById('streamText');
+            if (!streamEl) return;
+            const hex = () => Math.floor(Math.random() * 65536).toString(16).toUpperCase().padStart(4, '0');
+            const stream = Array.from({ length: 8 }, () => `0x${hex()}`).join(' ') + ' ';
+            streamEl.textContent = stream + stream;
+        }
+        setInterval(updateDataStream, 2000);
+
+        // 波形描画
+        function drawWaves() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            const w = canvas.width;
+            const h = canvas.height;
+            const pointCount = waveData.delta.length;
+
+            if (pointCount < 2) {
+                requestAnimationFrame(drawWaves);
+                return;
+            }
+
+            // 積み上げエリアを描画（下から上へ）
+            const bandOrder = ['delta', 'theta', 'alpha', 'beta', 'gamma'];
+            let cumulative = new Array(pointCount).fill(0);
+
+            // 各帯域を順番に積み上げて描画
+            bandOrder.forEach((band, bandIndex) => {
+                const data = waveData[band];
+                if (data.length === 0) return;
+
+                const colors = BAND_COLORS[band];
+
+                ctx.beginPath();
+
+                // 下辺（前の累積値）
+                for (let i = 0; i < pointCount; i++) {
+                    const x = (i / (pointCount - 1)) * w;
+                    const y = h - (cumulative[i] / 100) * h;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }
+
+                // 上辺（現在の帯域を加算）
+                for (let i = pointCount - 1; i >= 0; i--) {
+                    const x = (i / (pointCount - 1)) * w;
+                    const newCumulative = cumulative[i] + data[i];
+                    const y = h - (newCumulative / 100) * h;
+                    ctx.lineTo(x, y);
+                }
+
+                ctx.closePath();
+
+                // グラデーション塗りつぶし
+                const gradient = ctx.createLinearGradient(0, h, 0, 0);
+                gradient.addColorStop(0, colors.fill);
+                gradient.addColorStop(1, colors.fill.replace('0.8', '0.4'));
+                ctx.fillStyle = gradient;
+                ctx.fill();
+
+                // 境界線
+                ctx.beginPath();
+                for (let i = 0; i < pointCount; i++) {
+                    const x = (i / (pointCount - 1)) * w;
+                    const newCumulative = cumulative[i] + data[i];
+                    const y = h - (newCumulative / 100) * h;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                    cumulative[i] = newCumulative;
+                }
+                ctx.strokeStyle = colors.stroke;
+                ctx.lineWidth = 2;
+                ctx.shadowColor = colors.stroke;
+                ctx.shadowBlur = 8;
+                ctx.stroke();
+                ctx.shadowBlur = 0;
+            });
+
+            requestAnimationFrame(drawWaves);
+        }
+
+        // 帯域バー更新
+        function updateBandBars(relative) {
+            BANDS.forEach(band => {
+                const value = Math.round(relative[band] || 0);
+                document.getElementById(`bar${band.charAt(0).toUpperCase() + band.slice(1)}`).style.width = `${value}%`;
+                document.getElementById(`val${band.charAt(0).toUpperCase() + band.slice(1)}`).textContent = `${value}%`;
+            });
+        }
+
+        // 接続ステータス更新
+        function setConnectionStatus(connected) {
+            if (connected) {
+                statusDot.classList.add('connected');
+                statusText.classList.remove('offline');
+                statusText.classList.add('online');
+                statusText.textContent = 'ACTIVE';
+            } else {
+                statusDot.classList.remove('connected');
+                statusText.classList.remove('online');
+                statusText.classList.add('offline');
+                statusText.textContent = 'OFFLINE';
+            }
+        }
+
+        // ノイズ効果
+        let noiseTimer = null;
+
+        function showNoiseEffect(active) {
+            if (active) {
+                noiseOverlay.classList.add('active');
+                noiseIndicator.classList.add('active');
+                fuiContainer.classList.add('noise-active');
+
+                // テキストにRGBシフト効果
+                document.querySelectorAll('.band-value, .timestamp').forEach(el => {
+                    el.classList.add('rgb-shift');
+                });
+
+                if (noiseTimer) clearTimeout(noiseTimer);
+                noiseTimer = setTimeout(() => {
+                    noiseOverlay.classList.remove('active');
+                    noiseIndicator.classList.remove('active');
+                    fuiContainer.classList.remove('noise-active');
+                    document.querySelectorAll('.rgb-shift').forEach(el => {
+                        el.classList.remove('rgb-shift');
+                    });
+                }, 500);
+            }
+        }
+
+        // WebSocket接続
+        let ws = null;
+        let reconnectTimer = null;
+
+        function connect() {
+            if (ws && ws.readyState === WebSocket.OPEN) return;
+
+            ws = new WebSocket(WS_URL);
+
+            ws.onopen = () => {
+                console.log('WebSocket connected');
+                setConnectionStatus(true);
+                if (reconnectTimer) {
+                    clearInterval(reconnectTimer);
+                    reconnectTimer = null;
+                }
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    // デバッグ: posteriorRelativeの値を直接確認
+                    if (data.posteriorRelative) {
+                        console.log('[WS] POSTERIOR delta:', data.posteriorRelative.delta?.toFixed(1), 'relative delta:', data.relative?.delta?.toFixed(1));
+                    }
+
+                    if (data.type === 'band_power' && data.relative) {
+                        // ノイズ検出
+                        if (data.noiseDetected) {
+                            showNoiseEffect(true);
+                        }
+
+                        // チャンネルモードに応じてデータを選択
+                        // 'all': 全チャンネル平均, 'posterior': 後頭部のみ（TP9/TP10）
+                        const displayData = channelMode === 'posterior' && data.posteriorRelative
+                            ? data.posteriorRelative
+                            : data.relative;
+
+                        // デバッグ: displayDataを確認
+                        console.log('[WS] displayData delta:', displayData.delta?.toFixed(1));
+
+                        // バー更新
+                        updateBandBars(displayData);
+
+                        // 波形データ追加
+                        BANDS.forEach(band => {
+                            waveData[band].push(displayData[band] || 0);
+                            if (waveData[band].length > MAX_POINTS) {
+                                waveData[band].shift();
+                            }
+                        });
+                    }
+                } catch (e) {
+                    console.error('Parse error:', e);
+                }
+            };
+
+            ws.onclose = () => {
+                console.log('WebSocket disconnected');
+                setConnectionStatus(false);
+                scheduleReconnect();
+            };
+
+            ws.onerror = (error) => {
+                console.error('WebSocket error:', error);
+                ws.close();
+            };
+        }
+
+        function scheduleReconnect() {
+            if (!reconnectTimer) {
+                reconnectTimer = setInterval(() => {
+                    console.log('Attempting to reconnect...');
+                    connect();
+                }, RECONNECT_INTERVAL);
+            }
+        }
+
+        // デモモード（WebSocket接続なしでテスト表示）
+        const DEMO_MODE = window.location.protocol === 'file:' || window.location.search.includes('demo');
+
+        function generateDemoData() {
+            if (!DEMO_MODE) return;
+
+            // デモデータを生成
+            const demoRelative = {
+                delta: 15 + Math.random() * 10,
+                theta: 20 + Math.random() * 15,
+                alpha: 25 + Math.random() * 20,
+                beta: 20 + Math.random() * 15,
+                gamma: 10 + Math.random() * 10
+            };
+
+            // 正規化
+            const total = Object.values(demoRelative).reduce((a, b) => a + b, 0);
+            Object.keys(demoRelative).forEach(band => {
+                demoRelative[band] = (demoRelative[band] / total) * 100;
+            });
+
+            // ランダムでノイズを発生
+            if (Math.random() < 0.05) {
+                showNoiseEffect(true);
+            }
+
+            updateBandBars(demoRelative);
+
+            BANDS.forEach(band => {
+                waveData[band].push(demoRelative[band]);
+                if (waveData[band].length > MAX_POINTS) {
+                    waveData[band].shift();
+                }
+            });
+        }
+
+        // 初期化
+        if (DEMO_MODE) {
+            setConnectionStatus(true);
+            statusText.textContent = 'DEMO';
+            setInterval(generateDemoData, 100);
+        } else {
+            connect();
+        }
+        drawWaves();
+    </script>
+</body>
+
+</html>

@@ -2,3 +2,6 @@
 nul
 
 *-cwd
+*.pyc
+
+__pycache__

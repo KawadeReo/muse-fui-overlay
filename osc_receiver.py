@@ -8,6 +8,8 @@ import csv
 import socket
 import asyncio
 import json
+import webbrowser
+from pathlib import Path
 from datetime import datetime
 from typing import Optional, Dict, Any, List, Set
 from collections import deque
@@ -23,7 +25,7 @@ from pythonosc import dispatcher, osc_server
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QGroupBox, QCheckBox, QPushButton, QLineEdit, QLabel, QGridLayout,
-    QListWidget, QSlider
+    QListWidget, QSlider, QComboBox, QProgressBar
 )
 from PyQt5.QtCore import Qt, pyqtSignal, QObject, QTimer
 from PyQt5.QtGui import QPainter, QPen, QColor, QRadialGradient
@@ -94,20 +96,37 @@ class MovingAverageCalculator:
             band: deque(maxlen=self._max_samples)
             for band in self.BAND_NAMES
         }
+        # 後頭部チャンネル（TP9/TP10）専用バッファ
+        self._posterior_buffers: Dict[str, deque] = {
+            band: deque(maxlen=self._max_samples)
+            for band in self.BAND_NAMES
+        }
         self._exclude_delta = False
         # ノイズクレンジング用
         self._noise_cleansing_enabled = False
         self._delta_threshold = 1.0  # Delta閾値（絶対パワー実数値）
         self._last_valid_relative: Dict[str, float] = {band: 0.0 for band in self.BAND_NAMES}
+        self._last_valid_posterior_relative: Dict[str, float] = {band: 0.0 for band in self.BAND_NAMES}
         self._is_noise = False
+        self._is_posterior_noise = False
+        # ベースライン測定用
+        self._baseline_ratio: Optional[float] = None
+        self._is_measuring_baseline = False
+        self._baseline_samples: List[float] = []
+        self._baseline_duration_seconds = 30.0
+        self._baseline_start_time: Optional[float] = None
 
     def set_window_seconds(self, seconds: float):
         """移動平均のウィンドウ幅を変更"""
         self._window_seconds = seconds
         self._max_samples = int(seconds * self._sample_rate)
         for band in self.BAND_NAMES:
+            # 全チャンネルバッファ
             old_data = list(self._buffers[band])
             self._buffers[band] = deque(old_data[-self._max_samples:], maxlen=self._max_samples)
+            # 後頭部チャンネルバッファ
+            old_posterior = list(self._posterior_buffers[band])
+            self._posterior_buffers[band] = deque(old_posterior[-self._max_samples:], maxlen=self._max_samples)
 
     def set_exclude_delta(self, exclude: bool):
         """Delta波の除外設定を変更"""
@@ -128,10 +147,21 @@ class MovingAverageCalculator:
         return self._is_noise
 
     def add_sample(self, band_name: str, values: List[float]):
-        """4チャンネルの平均値をバッファに追加"""
+        """4チャンネルの平均値をバッファに追加
+
+        チャンネル順序: [TP9, AF7, AF8, TP10]
+        - TP9/TP10: 後頭部（耳の後ろ）- Delta計測に信頼性高
+        - AF7/AF8: 前頭部（額）- Deltaはアーティファクトの影響を受けやすい
+        """
         if band_name in self._buffers and values:
+            # 全チャンネル平均
             avg = sum(values) / len(values)
             self._buffers[band_name].append(avg)
+
+            # 後頭部チャンネル（TP9/TP10）のみの平均
+            if len(values) >= 4:
+                posterior_avg = (values[0] + values[3]) / 2  # TP9 + TP10
+                self._posterior_buffers[band_name].append(posterior_avg)
 
     def get_averages(self) -> Dict[str, float]:
         """全帯域の移動平均を取得"""
@@ -175,9 +205,129 @@ class MovingAverageCalculator:
 
         return result
 
+    def get_posterior_averages(self) -> Dict[str, float]:
+        """後頭部チャンネル（TP9/TP10）のみの移動平均を取得"""
+        result = {}
+        for band in self.BAND_NAMES:
+            if self._posterior_buffers[band]:
+                result[band] = sum(self._posterior_buffers[band]) / len(self._posterior_buffers[band])
+            else:
+                result[band] = 0.0
+        return result
+
+    def get_posterior_relative(self) -> Dict[str, float]:
+        """後頭部チャンネル（TP9/TP10）のみの相対パワー（%）を計算
+
+        Museデバイスでは前頭部チャンネル（AF7/AF8）のDelta計測は
+        アーティファクトの影響を受けやすいため、後頭部チャンネルのみを
+        使用することでより正確なDelta値が得られる。
+        """
+        avgs = self.get_posterior_averages()
+
+        if self._exclude_delta:
+            total = sum(v for k, v in avgs.items() if k != 'delta')
+        else:
+            total = sum(avgs.values())
+        if total == 0:
+            return {band: 0.0 for band in self.BAND_NAMES}
+        result = {}
+        for band, val in avgs.items():
+            if self._exclude_delta and band == 'delta':
+                result[band] = 0.0
+            else:
+                result[band] = (val / total) * 100
+
+        # ノイズクレンジング: Delta絶対パワー閾値チェック（後頭部チャンネル用）
+        if self._noise_cleansing_enabled:
+            delta_absolute = avgs.get('delta', 0.0)
+            if delta_absolute > self._delta_threshold:
+                self._is_posterior_noise = True
+                return self._last_valid_posterior_relative.copy()
+            else:
+                self._is_posterior_noise = False
+                self._last_valid_posterior_relative = result.copy()
+        else:
+            self._is_posterior_noise = False
+
+        return result
+
+    # ベースライン測定関連メソッド
+    def start_baseline_measurement(self, duration_seconds: float = 30.0):
+        """ベースライン測定を開始"""
+        self._is_measuring_baseline = True
+        self._baseline_samples = []
+        self._baseline_duration_seconds = duration_seconds
+        self._baseline_start_time = time.time()
+
+    def stop_baseline_measurement(self) -> Optional[float]:
+        """ベースライン測定を停止し、結果を返す"""
+        self._is_measuring_baseline = False
+        if not self._baseline_samples:
+            return None
+        self._baseline_ratio = self._calculate_robust_mean(self._baseline_samples)
+        return self._baseline_ratio
+
+    def get_baseline_progress(self) -> float:
+        """測定進捗を0-100%で返す"""
+        if not self._is_measuring_baseline or self._baseline_start_time is None:
+            return 0.0
+        elapsed = time.time() - self._baseline_start_time
+        return min(100.0, (elapsed / self._baseline_duration_seconds) * 100)
+
+    def is_measuring_baseline(self) -> bool:
+        """測定中かどうか"""
+        return self._is_measuring_baseline
+
+    def get_baseline_ratio(self) -> Optional[float]:
+        """ベースライン比率を取得"""
+        return self._baseline_ratio
+
+    def set_baseline_ratio(self, ratio: float):
+        """ベースラインを手動設定"""
+        self._baseline_ratio = ratio
+
+    def clear_baseline(self):
+        """ベースラインをクリア"""
+        self._baseline_ratio = None
+
+    def _calculate_robust_mean(self, samples: List[float]) -> float:
+        """外れ値を除去した平均を計算（IQR法）"""
+        if not samples:
+            return 0.0
+        sorted_samples = sorted(samples)
+        n = len(sorted_samples)
+        q1_idx = n // 4
+        q3_idx = 3 * n // 4
+        q1 = sorted_samples[q1_idx]
+        q3 = sorted_samples[q3_idx]
+        iqr = q3 - q1
+        lower = q1 - 1.5 * iqr
+        upper = q3 + 1.5 * iqr
+        filtered = [s for s in samples if lower <= s <= upper]
+        return sum(filtered) / len(filtered) if filtered else sum(samples) / len(samples)
+
+    def collect_baseline_sample(self, relative: Dict[str, float]):
+        """ベースラインサンプルを収集"""
+        if not self._is_measuring_baseline:
+            return
+
+        beta = relative.get('beta', 0.0)
+        alpha = relative.get('alpha', 0.0)
+        theta = relative.get('theta', 0.0)
+        denominator = alpha + theta
+        if denominator > 0:
+            ratio = beta / denominator
+            self._baseline_samples.append(ratio)
+
+        # 測定完了チェック
+        if self._baseline_start_time:
+            elapsed = time.time() - self._baseline_start_time
+            if elapsed >= self._baseline_duration_seconds:
+                self.stop_baseline_measurement()
+
 
 class WebSocketServer:
-    """非同期WebSocketサーバー（OBSオーバーレイ用）"""
+    """非同期WebSocket + HTTPサーバー（OBSオーバーレイ用）"""
 
     def __init__(self, host: str = '0.0.0.0', port: int = 8765):
         self._host = host
@@ -188,6 +338,8 @@ class WebSocketServer:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._thread: Optional[threading.Thread] = None
         self._error: Optional[str] = None  # エラーメッセージを保持
+        # オーバーレイフォルダのパス
+        self._overlays_dir = Path(__file__).parent / "overlays"
 
     async def _websocket_handler(self, request: web.Request) -> web.WebSocketResponse:
         """WebSocket接続ハンドラー"""
@@ -204,6 +356,189 @@ class WebSocketServer:
             print(f"[WebSocket] クライアント切断 (現在: {len(self._clients)})")
 
         return ws
+
+    async def _index_handler(self, request: web.Request) -> web.Response:
+        """インデックスページハンドラー（オーバーレイ一覧）"""
+        # オーバーレイフォルダ内のHTMLファイルを検索
+        html_files = []
+        if self._overlays_dir.exists():
+            html_files = sorted(self._overlays_dir.glob("*.html"))
+
+        # オーバーレイ情報
+        overlay_info = {
+            "focus_gauge.html": ("集中度ゲージ", "Beta/(Alpha+Theta)比で集中度を表示"),
+            "focus_gauge_fui.html?solid=1": ("集中度ゲージ (SF風)", "Sci-Fi UIデザインの集中度ゲージ"),
+            "stacked_area_chart.html": ("脳波チャート", "5帯域の相対パワーをエリアチャートで表示"),
+            "stacked_area_chart_fui.html": ("脳波チャート (SF風)", "Sci-Fi UIデザインの脳波チャート"),
+            "led_indicators.html": ("イベントインジケーター", "瞬目と顎クレンチをLED風に表示"),
+        }
+
+        # HTMLを生成
+        links_html = ""
+        for f in html_files:
+            name = f.name
+            info = overlay_info.get(name, (name, ""))
+            title, desc = info
+            links_html += f'''
+            <a href="/{name}" class="overlay-link">
+                <div class="overlay-title">{title}</div>
+                <div class="overlay-file">{name}</div>
+                <div class="overlay-desc">{desc}</div>
+            </a>
+            '''
+
+        html = f'''<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OpenMuse オーバーレイ</title>
+    <style>
+        * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+        body {{
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            min-height: 100vh;
+            color: #fff;
+            padding: 40px 20px;
+        }}
+        .container {{
+            max-width: 800px;
+            margin: 0 auto;
+        }}
+        h1 {{
+            text-align: center;
+            margin-bottom: 10px;
+            font-size: 2rem;
+            background: linear-gradient(90deg, #4ECDC4, #45B7D1);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }}
+        .subtitle {{
+            text-align: center;
+            color: #888;
+            margin-bottom: 40px;
+        }}
+        .ws-info {{
+            background: rgba(78, 205, 196, 0.1);
+            border: 1px solid rgba(78, 205, 196, 0.3);
+            border-radius: 8px;
+            padding: 15px 20px;
+            margin-bottom: 30px;
+            text-align: center;
+        }}
+        .ws-info code {{
+            background: rgba(0,0,0,0.3);
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-family: monospace;
+            color: #4ECDC4;
+        }}
+        .overlay-grid {{
+            display: grid;
+            gap: 15px;
+        }}
+        .overlay-link {{
+            display: block;
+            background: rgba(255,255,255,0.05);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 12px;
+            padding: 20px;
+            text-decoration: none;
+            color: inherit;
+            transition: all 0.3s ease;
+        }}
+        .overlay-link:hover {{
+            background: rgba(255,255,255,0.1);
+            border-color: #4ECDC4;
+            transform: translateY(-2px);
+        }}
+        .overlay-title {{
+            font-size: 1.2rem;
+            font-weight: 600;
+            margin-bottom: 5px;
+            color: #fff;
+        }}
+        .overlay-file {{
+            font-family: monospace;
+            font-size: 0.85rem;
+            color: #4ECDC4;
+            margin-bottom: 8px;
+        }}
+        .overlay-desc {{
+            font-size: 0.9rem;
+            color: #888;
+        }}
+        .footer {{
+            text-align: center;
+            margin-top: 40px;
+            color: #555;
+            font-size: 0.85rem;
+        }}
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🧠 OpenMuse オーバーレイ</h1>
+        <p class="subtitle">OBSブラウザソースで使用できるオーバーレイ一覧</p>
+
+        <div class="ws-info">
+            WebSocket接続先: <code>ws://localhost:{self._port}/ws</code>
+        </div>
+
+        <div class="overlay-grid">
+            {links_html if links_html else '<p style="text-align:center;color:#888;">オーバーレイが見つかりません</p>'}
+        </div>
+
+        <div class="footer">
+            OpenMuse - Mind Monitor OSC Receiver
+        </div>
+    </div>
+</body>
+</html>'''
+        return web.Response(text=html, content_type='text/html')
+
+    async def _static_handler(self, request: web.Request) -> web.Response:
+        """静的ファイルハンドラー（オーバーレイHTML配信）"""
+        filename = request.match_info.get('filename', '')
+        file_path = self._overlays_dir / filename
+
+        # セキュリティ: パストラバーサル対策
+        try:
+            file_path = file_path.resolve()
+            if not str(file_path).startswith(str(self._overlays_dir.resolve())):
+                return web.Response(status=403, text="Forbidden")
+        except Exception:
+            return web.Response(status=400, text="Bad Request")
+
+        if not file_path.exists() or not file_path.is_file():
+            return web.Response(status=404, text="Not Found")
+
+        # Content-Type判定
+        suffix = file_path.suffix.lower()
+        content_types = {
+            '.html': 'text/html',
+            '.css': 'text/css',
+            '.js': 'application/javascript',
+            '.json': 'application/json',
+            '.png': 'image/png',
+            '.jpg': 'image/jpeg',
+            '.jpeg': 'image/jpeg',
+            '.gif': 'image/gif',
+            '.svg': 'image/svg+xml',
+        }
+        content_type = content_types.get(suffix, 'application/octet-stream')
+
+        # ファイル読み込み
+        try:
+            if suffix in ['.html', '.css', '.js', '.json', '.svg']:
+                content = file_path.read_text(encoding='utf-8')
+                return web.Response(text=content, content_type=content_type)
+            else:
+                content = file_path.read_bytes()
+                return web.Response(body=content, content_type=content_type)
+        except Exception as e:
+            return web.Response(status=500, text=f"Internal Server Error: {e}")
 
     async def broadcast(self, data: dict):
         """全クライアントにJSONを送信"""
@@ -226,12 +561,19 @@ class WebSocketServer:
     async def _start_server(self):
         """サーバーを開始"""
         self._app = web.Application()
+        # WebSocketエンドポイント
         self._app.router.add_get('/ws', self._websocket_handler)
+        # HTTPエンドポイント（インデックスページ）
+        self._app.router.add_get('/', self._index_handler)
+        # 静的ファイル配信（オーバーレイHTML）
+        self._app.router.add_get('/{filename}', self._static_handler)
         self._runner = web.AppRunner(self._app)
         await self._runner.setup()
         site = web.TCPSite(self._runner, self._host, self._port)
         await site.start()
-        print(f"[WebSocket] サーバー開始: ws://{self._host}:{self._port}/ws")
+        print(f"[Server] HTTP + WebSocket サーバー開始:")
+        print(f"         http://localhost:{self._port}/     (オーバーレイ一覧)")
+        print(f"         ws://localhost:{self._port}/ws    (WebSocket)")
 
     def _run_server(self):
         """別スレッドでサーバーを実行"""
@@ -277,12 +619,32 @@ class WebSocketServer:
 class WebSocketBridge(QObject):
     """SignalEmitterとWebSocketサーバーの橋渡し"""
 
+    # ベースライン測定シグナル
+    baseline_progress_updated = pyqtSignal(float)  # 進捗0-100
+    baseline_completed = pyqtSignal(float)  # ベースライン値
+
     def __init__(self, signal_emitter: 'SignalEmitter', port: int = 8765):
         super().__init__()
         self._signal_emitter = signal_emitter
         self._server = WebSocketServer(port=port)
         self._calculator = MovingAverageCalculator()
         self._is_running = False
+        self._baseline_timer: Optional[QTimer] = None
+        self._solid_rings = False  # ソリッドモード（リング不透明化）
+
+    def set_solid_rings(self, enabled: bool):
+        """ソリッドモード（リング不透明化）を設定"""
+        self._solid_rings = enabled
+        self._broadcast_settings()
+
+    def _broadcast_settings(self):
+        """設定をWebSocket経由で送信"""
+        data = {
+            "type": "settings",
+            "timestamp": int(time.time() * 1000),
+            "solidRings": self._solid_rings
+        }
+        self._server.broadcast_sync(data)
 
     def set_moving_average_seconds(self, seconds: float):
         """移動平均の秒数を設定"""
@@ -327,12 +689,24 @@ class WebSocketBridge(QObject):
         """帯域パワー受信時"""
         self._calculator.add_sample(band_name, list(values))
         relative = self._calculator.get_relative()
+        posterior_relative = self._calculator.get_posterior_relative()
+
+        # ベースライン測定中ならサンプルを収集
+        self._calculator.collect_baseline_sample(relative)
+
         data = {
             "type": "band_power",
             "timestamp": int(time.time() * 1000),
             "relative": relative,
+            "posteriorRelative": posterior_relative,  # 後頭部チャンネル（TP9/TP10）のみ
             "excludeDelta": self._calculator._exclude_delta,
-            "noiseDetected": self._calculator.is_noise_detected()
+            "noiseDetected": self._calculator.is_noise_detected(),
+            # ベースライン情報
+            "baseline": self._calculator.get_baseline_ratio(),
+            "isMeasuringBaseline": self._calculator.is_measuring_baseline(),
+            "baselineProgress": self._calculator.get_baseline_progress(),
+            # 表示設定
+            "solidRings": self._solid_rings
         }
         self._server.broadcast_sync(data)
 
@@ -355,6 +729,68 @@ class WebSocketBridge(QObject):
                 "event": "jaw_clench"
             }
             self._server.broadcast_sync(data)
+
+    # ベースライン測定メソッド
+    def start_baseline_measurement(self, duration_seconds: float = 30.0):
+        """ベースライン測定を開始"""
+        # 既存タイマーを停止
+        if self._baseline_timer and self._baseline_timer.isActive():
+            self._baseline_timer.stop()
+
+        self._calculator.start_baseline_measurement(duration_seconds)
+        # 進捗更新用タイマー
+        self._baseline_timer = QTimer()
+        self._baseline_timer.timeout.connect(self._update_baseline_progress)
+        self._baseline_timer.start(100)  # 100ms間隔
+
+    def stop_baseline_measurement(self):
+        """ベースライン測定を停止"""
+        result = self._calculator.stop_baseline_measurement()
+        if self._baseline_timer:
+            self._baseline_timer.stop()
+            self._baseline_timer = None
+        if result is not None:
+            self.baseline_completed.emit(result)
+            self._broadcast_baseline_info()
+
+    def _update_baseline_progress(self):
+        """進捗を更新"""
+        progress = self._calculator.get_baseline_progress()
+        self.baseline_progress_updated.emit(progress)
+
+        # 完了チェック
+        if not self._calculator.is_measuring_baseline():
+            if self._baseline_timer:
+                self._baseline_timer.stop()
+                self._baseline_timer = None
+            baseline = self._calculator.get_baseline_ratio()
+            if baseline is not None:
+                self.baseline_completed.emit(baseline)
+                self._broadcast_baseline_info()
+
+    def _broadcast_baseline_info(self):
+        """ベースライン情報をWebSocket経由で送信"""
+        baseline = self._calculator.get_baseline_ratio()
+        data = {
+            "type": "baseline_info",
+            "timestamp": int(time.time() * 1000),
+            "baseline": baseline,
+            "isMeasuring": self._calculator.is_measuring_baseline()
+        }
+        self._server.broadcast_sync(data)
+
+    def get_baseline_ratio(self) -> Optional[float]:
+        """ベースライン比率を取得"""
+        return self._calculator.get_baseline_ratio()
+
+    def is_measuring_baseline(self) -> bool:
+        """ベースライン測定中かどうか"""
+        return self._calculator.is_measuring_baseline()
+
+    def clear_baseline(self):
+        """ベースラインをクリア"""
+        self._calculator.clear_baseline()
+        self._broadcast_baseline_info()
 
     @property
     def client_count(self) -> int:
@@ -611,10 +1047,11 @@ class OSCReceiver:
                 self._signal_emitter.eeg_raw_received.emit(args[:4])
 
             # 帯域パワーのビジュアライゼーション用シグナル
-            # OSC値は対数スケール(log10)なので、10^(OSC Value)で元のRaw Powerに変換
+            # Muse OSC値は log10(PSD) 形式で送信される（単位: log10(μV²/Hz)）
+            # 10^x で線形スケール（μV²/Hz）に変換し、相対パワー計算に使用
             if data_type in ["delta", "theta", "alpha", "beta", "gamma"] and len(args) >= 4:
-                raw_values = [10 ** v for v in args[:4]]
-                self._signal_emitter.band_power_received.emit(data_type, raw_values)
+                linear_psd = [10 ** v for v in args[:4]]
+                self._signal_emitter.band_power_received.emit(data_type, linear_psd)
 
             # イベント検知用シグナル
             if data_type == "blink":
@@ -1279,6 +1716,298 @@ class MotionVisualizationWindow(QMainWindow):
         event.accept()
 
 
+class SpectrogramWindow(QMainWindow):
+    """EEGスペクトログラム（時系列ヒートマップ）表示ウィンドウ"""
+
+    # パラメータ
+    FFT_SIZE = 256          # 1秒分のサンプル（256Hz）
+    HOP_SIZE = 25           # 約10Hz更新（256/25 ≈ 10.24回/秒）
+    FREQ_MAX = 60           # 表示周波数上限（Hz）
+    TIME_COLUMNS = 300      # 30秒分の時間列
+    SAMPLING_RATE = 256.0   # サンプリングレート（Hz）
+    UPDATE_INTERVAL_MS = 100  # 表示更新間隔（ms）
+
+    CHANNEL_NAMES = ['TP9', 'AF7', 'AF8', 'TP10']
+    CHANNEL_INDICES = {name: i for i, name in enumerate(CHANNEL_NAMES)}
+
+    def __init__(self, signal_emitter: SignalEmitter, parent=None):
+        super().__init__(parent)
+        self._signal_emitter = signal_emitter
+
+        # 現在選択中のチャンネル
+        self._current_channel = 1  # デフォルト: AF7
+
+        # EEGデータバッファ（4チャンネル × FFT_SIZE）
+        self._eeg_buffer = RingBuffer(self.FFT_SIZE, channels=4)
+        self._sample_count = 0  # サンプルカウンター（HOP_SIZE毎にFFT実行）
+
+        # スペクトログラムデータ（周波数ビン × 時間列）
+        self._spectrogram_data = np.zeros((self.FREQ_MAX, self.TIME_COLUMNS))
+
+        # FFT用ハニング窓
+        self._window = np.hanning(self.FFT_SIZE)
+
+        # カラースケール範囲（dB）
+        self._color_min = -40
+        self._color_max = 20
+
+        # 更新タイマー
+        self._update_timer = QTimer()
+        self._update_timer.timeout.connect(self._update_display)
+
+        self._init_ui()
+        self._connect_signals()
+
+    def _init_ui(self):
+        """UIを初期化"""
+        self.setWindowTitle("EEG スペクトログラム")
+        self.setMinimumSize(900, 500)
+
+        central = QWidget()
+        self.setCentralWidget(central)
+        layout = QVBoxLayout(central)
+
+        # コントロールパネル
+        control_layout = QHBoxLayout()
+
+        # チャンネル選択
+        ch_label = QLabel("チャンネル:")
+        ch_label.setStyleSheet("color: white;")
+        control_layout.addWidget(ch_label)
+
+        self._channel_combo = QComboBox()
+        self._channel_combo.addItems(self.CHANNEL_NAMES)
+        self._channel_combo.setCurrentIndex(self._current_channel)
+        self._channel_combo.currentIndexChanged.connect(self._on_channel_changed)
+        self._channel_combo.setStyleSheet("""
+            QComboBox {
+                background-color: #333;
+                color: white;
+                border: 1px solid #555;
+                padding: 4px 8px;
+                min-width: 80px;
+            }
+            QComboBox::drop-down {
+                border: none;
+            }
+            QComboBox QAbstractItemView {
+                background-color: #333;
+                color: white;
+                selection-background-color: #555;
+            }
+        """)
+        control_layout.addWidget(self._channel_combo)
+
+        control_layout.addSpacing(20)
+
+        # カラースケール調整
+        scale_label = QLabel("カラースケール (dB):")
+        scale_label.setStyleSheet("color: white;")
+        control_layout.addWidget(scale_label)
+
+        self._min_slider = QSlider(Qt.Horizontal)
+        self._min_slider.setMinimum(-80)
+        self._min_slider.setMaximum(0)
+        self._min_slider.setValue(self._color_min)
+        self._min_slider.setMaximumWidth(100)
+        self._min_slider.valueChanged.connect(self._on_scale_changed)
+        control_layout.addWidget(self._min_slider)
+
+        self._min_label = QLabel(f"{self._color_min}")
+        self._min_label.setStyleSheet("color: #888; min-width: 30px;")
+        control_layout.addWidget(self._min_label)
+
+        to_label = QLabel("〜")
+        to_label.setStyleSheet("color: white;")
+        control_layout.addWidget(to_label)
+
+        self._max_slider = QSlider(Qt.Horizontal)
+        self._max_slider.setMinimum(-20)
+        self._max_slider.setMaximum(40)
+        self._max_slider.setValue(self._color_max)
+        self._max_slider.setMaximumWidth(100)
+        self._max_slider.valueChanged.connect(self._on_scale_changed)
+        control_layout.addWidget(self._max_slider)
+
+        self._max_label = QLabel(f"{self._color_max}")
+        self._max_label.setStyleSheet("color: #888; min-width: 30px;")
+        control_layout.addWidget(self._max_label)
+
+        control_layout.addSpacing(20)
+
+        # クリアボタン
+        clear_btn = QPushButton("クリア")
+        clear_btn.clicked.connect(self._clear_spectrogram)
+        control_layout.addWidget(clear_btn)
+
+        control_layout.addStretch()
+        layout.addLayout(control_layout)
+
+        # スペクトログラム表示
+        self._plot_widget = pg.GraphicsLayoutWidget()
+        self._plot_widget.setBackground('k')
+
+        self._plot = self._plot_widget.addPlot()
+        self._plot.setLabel('left', '周波数 (Hz)')
+        self._plot.setLabel('bottom', '時間 (秒)')
+        self._plot.setMouseEnabled(x=False, y=False)
+
+        # カラーマップ設定（緑-黄-赤系、Mind Monitor風）
+        colors = [
+            (0, 0, 100),      # 暗い青
+            (0, 100, 0),      # 緑
+            (100, 255, 0),    # 黄緑
+            (255, 255, 0),    # 黄
+            (255, 128, 0),    # オレンジ
+            (255, 0, 0),      # 赤
+        ]
+        positions = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
+        self._colormap = pg.ColorMap(positions, colors)
+
+        # ImageItem（ヒートマップ表示用）
+        self._image_item = pg.ImageItem()
+        self._plot.addItem(self._image_item)
+
+        # カラーバーを追加
+        self._colorbar = pg.ColorBarItem(
+            values=(self._color_min, self._color_max),
+            colorMap=self._colormap,
+            label='Power (dB)'
+        )
+        self._colorbar.setImageItem(self._image_item)
+
+        # 軸スケール設定
+        self._update_axis_scale()
+
+        layout.addWidget(self._plot_widget)
+
+        # 周波数帯域のラベル
+        band_layout = QHBoxLayout()
+        bands = [
+            ("Delta", "1-4Hz", "#9B59B6"),
+            ("Theta", "4-8Hz", "#3498DB"),
+            ("Alpha", "8-13Hz", "#2ECC71"),
+            ("Beta", "13-30Hz", "#E67E22"),
+            ("Gamma", "30-60Hz", "#E74C3C"),
+        ]
+        for name, freq, color in bands:
+            lbl = QLabel(f"■ {name} ({freq})")
+            lbl.setStyleSheet(f"color: {color}; font-size: 11px;")
+            band_layout.addWidget(lbl)
+        band_layout.addStretch()
+        layout.addLayout(band_layout)
+
+    def _update_axis_scale(self):
+        """軸スケールを更新"""
+        # X軸: 時間（秒）、右が現在
+        time_range = self.TIME_COLUMNS * self.HOP_SIZE / self.SAMPLING_RATE
+        self._plot.setXRange(0, time_range, padding=0)
+        # Y軸: 周波数（Hz）
+        self._plot.setYRange(0, self.FREQ_MAX, padding=0)
+
+    def _connect_signals(self):
+        """シグナル接続"""
+        self._signal_emitter.eeg_raw_received.connect(self._on_eeg_data)
+
+    def _on_eeg_data(self, values):
+        """EEGデータ受信時"""
+        try:
+            if len(values) >= 4:
+                self._eeg_buffer.append(values[:4])
+                self._sample_count += 1
+
+                # HOP_SIZE毎にFFT計算
+                if self._sample_count >= self.HOP_SIZE:
+                    self._sample_count = 0
+                    self._compute_and_update_fft()
+        except Exception as e:
+            print(f"[ERROR] スペクトログラムデータ処理エラー: {e}")
+
+    def _compute_and_update_fft(self):
+        """FFTを計算してスペクトログラムを更新"""
+        data = self._eeg_buffer.get_ordered()
+        if data.shape[-1] < self.FFT_SIZE:
+            return
+
+        # 選択中のチャンネルのデータを取得
+        channel_data = data[self._current_channel, -self.FFT_SIZE:]
+
+        # ハニング窓を適用
+        windowed = channel_data * self._window
+
+        # FFT計算
+        fft_result = np.fft.rfft(windowed)
+
+        # パワースペクトル（dB）
+        power = np.abs(fft_result) ** 2
+        power_db = 10 * np.log10(power + 1e-10)
+
+        # 1-60Hzの範囲を抽出（周波数分解能: 1Hz）
+        freq_bins = power_db[1:self.FREQ_MAX + 1]
+
+        # スペクトログラムを左にシフトして新しい列を追加
+        self._spectrogram_data = np.roll(self._spectrogram_data, -1, axis=1)
+        self._spectrogram_data[:, -1] = freq_bins
+
+    def _update_display(self):
+        """表示を更新"""
+        # スペクトログラムを画像として表示
+        # ImageItemは(width, height)の順で表示するため転置
+        display_data = self._spectrogram_data.T
+
+        # カラースケールを適用
+        self._image_item.setImage(
+            display_data,
+            levels=(self._color_min, self._color_max)
+        )
+
+        # 画像のスケールを設定
+        time_scale = self.HOP_SIZE / self.SAMPLING_RATE
+        self._image_item.setRect(0, 0, self.TIME_COLUMNS * time_scale, self.FREQ_MAX)
+
+    def _on_channel_changed(self, index: int):
+        """チャンネル変更時"""
+        self._current_channel = index
+        self._clear_spectrogram()
+        print(f"[Spectrogram] チャンネル変更: {self.CHANNEL_NAMES[index]}")
+
+    def _on_scale_changed(self):
+        """カラースケール変更時"""
+        self._color_min = self._min_slider.value()
+        self._color_max = self._max_slider.value()
+        self._min_label.setText(f"{self._color_min}")
+        self._max_label.setText(f"{self._color_max}")
+        self._colorbar.setLevels((self._color_min, self._color_max))
+
+    def _clear_spectrogram(self):
+        """スペクトログラムをクリア"""
+        self._spectrogram_data = np.zeros((self.FREQ_MAX, self.TIME_COLUMNS))
+        self._sample_count = 0
+
+    def start_update(self):
+        """更新タイマーを開始"""
+        self._update_timer.start(self.UPDATE_INTERVAL_MS)
+
+    def stop_update(self):
+        """更新タイマーを停止"""
+        self._update_timer.stop()
+
+    def showEvent(self, event):
+        """ウィンドウ表示時"""
+        super().showEvent(event)
+        self.start_update()
+
+    def hideEvent(self, event):
+        """ウィンドウ非表示時"""
+        super().hideEvent(event)
+        self.stop_update()
+
+    def closeEvent(self, event):
+        """ウィンドウを閉じる時"""
+        self.stop_update()
+        event.accept()
+
+
 class MainWindow(QMainWindow):
     """メインウィンドウ"""
 
@@ -1291,6 +2020,7 @@ class MainWindow(QMainWindow):
         self._band_viz_window: Optional[BandVisualizationWindow] = None
         self._device_status_window: Optional[DeviceStatusWindow] = None
         self._motion_viz_window: Optional[MotionVisualizationWindow] = None
+        self._spectrogram_window: Optional[SpectrogramWindow] = None
         self._ws_bridge: Optional[WebSocketBridge] = None
 
         self._init_ui()
@@ -1358,6 +2088,13 @@ class MainWindow(QMainWindow):
         self._ws_status_label = QLabel("")
         self._ws_status_label.setStyleSheet("color: #888;")
         ws_enable_layout.addWidget(self._ws_status_label)
+
+        # ブラウザで開くボタン
+        self._open_browser_btn = QPushButton("ブラウザで開く")
+        self._open_browser_btn.clicked.connect(self._on_open_browser)
+        self._open_browser_btn.setEnabled(False)
+        ws_enable_layout.addWidget(self._open_browser_btn)
+
         ws_enable_layout.addStretch()
         ws_layout.addLayout(ws_enable_layout)
 
@@ -1365,13 +2102,13 @@ class MainWindow(QMainWindow):
         ma_layout = QHBoxLayout()
         ma_label = QLabel("移動平均 (秒):")
         self._ma_slider = QSlider(Qt.Horizontal)
-        self._ma_slider.setMinimum(5)   # 0.5秒
+        self._ma_slider.setMinimum(0)   # 0.0秒
         self._ma_slider.setMaximum(40)  # 4.0秒
-        self._ma_slider.setValue(10)    # 1.0秒（デフォルト）
+        self._ma_slider.setValue(1)     # 0.1秒（デフォルト）
         self._ma_slider.setTickPosition(QSlider.TicksBelow)
         self._ma_slider.setTickInterval(5)
         self._ma_slider.valueChanged.connect(self._on_ma_changed)
-        self._ma_value_label = QLabel("1.0")
+        self._ma_value_label = QLabel("0.1")
         self._ma_value_label.setMinimumWidth(30)
         ma_layout.addWidget(ma_label)
         ma_layout.addWidget(self._ma_slider)
@@ -1382,8 +2119,8 @@ class MainWindow(QMainWindow):
         # Delta波除外設定
         delta_layout = QHBoxLayout()
         self._delta_exclude_checkbox = QCheckBox("相対パワー計算からDelta波を除外")
-        self._delta_exclude_checkbox.setChecked(False)
         self._delta_exclude_checkbox.stateChanged.connect(self._on_delta_exclude_changed)
+        self._delta_exclude_checkbox.setChecked(True)
         delta_layout.addWidget(self._delta_exclude_checkbox)
         delta_layout.addStretch()
         ws_layout.addLayout(delta_layout)
@@ -1396,6 +2133,16 @@ class MainWindow(QMainWindow):
         noise_layout.addWidget(self._noise_cleansing_checkbox)
         noise_layout.addStretch()
         ws_layout.addLayout(noise_layout)
+
+        # ソリッドモード設定（リング背景を塗りつぶし）
+        solid_layout = QHBoxLayout()
+        self._solid_rings_checkbox = QCheckBox("リング背景を塗りつぶし (マップ隠し用)")
+        self._solid_rings_checkbox.stateChanged.connect(self._on_solid_rings_changed)
+        self._solid_rings_checkbox.setChecked(True)
+        self._solid_rings_checkbox.setEnabled(False)  # WebSocket有効時のみ使用可能
+        solid_layout.addWidget(self._solid_rings_checkbox)
+        solid_layout.addStretch()
+        ws_layout.addLayout(solid_layout)
 
         # Delta閾値スライダー（実数値: 0.1〜10.0）
         threshold_layout = QHBoxLayout()
@@ -1416,6 +2163,47 @@ class MainWindow(QMainWindow):
         threshold_layout.addStretch()
         ws_layout.addLayout(threshold_layout)
 
+        # ベースライン測定設定
+        baseline_layout = QHBoxLayout()
+
+        # 測定ボタン
+        self._baseline_btn = QPushButton("ベースライン測定")
+        self._baseline_btn.clicked.connect(self._on_baseline_btn)
+        self._baseline_btn.setEnabled(False)  # WebSocket有効時のみ使用可能
+        baseline_layout.addWidget(self._baseline_btn)
+
+        # 測定時間選択
+        baseline_duration_label = QLabel("測定時間:")
+        self._baseline_duration_combo = QComboBox()
+        self._baseline_duration_combo.addItems(["15秒", "30秒", "60秒"])
+        self._baseline_duration_combo.setCurrentIndex(1)  # デフォルト30秒
+        baseline_layout.addWidget(baseline_duration_label)
+        baseline_layout.addWidget(self._baseline_duration_combo)
+
+        # プログレスバー
+        self._baseline_progress = QProgressBar()
+        self._baseline_progress.setMinimum(0)
+        self._baseline_progress.setMaximum(100)
+        self._baseline_progress.setValue(0)
+        self._baseline_progress.setTextVisible(True)
+        self._baseline_progress.setFormat("待機中")
+        self._baseline_progress.setMaximumWidth(150)
+        baseline_layout.addWidget(self._baseline_progress)
+
+        # ベースライン値表示
+        self._baseline_value_label = QLabel("ベースライン: 未測定")
+        self._baseline_value_label.setStyleSheet("color: #888;")
+        baseline_layout.addWidget(self._baseline_value_label)
+
+        # クリアボタン
+        self._baseline_clear_btn = QPushButton("クリア")
+        self._baseline_clear_btn.clicked.connect(self._on_baseline_clear)
+        self._baseline_clear_btn.setEnabled(False)
+        baseline_layout.addWidget(self._baseline_clear_btn)
+
+        baseline_layout.addStretch()
+        ws_layout.addLayout(baseline_layout)
+
         layout.addWidget(ws_group)
 
         # 表示ボタン
@@ -1435,6 +2223,10 @@ class MainWindow(QMainWindow):
         self._motion_viz_btn = QPushButton("モーション表示")
         self._motion_viz_btn.clicked.connect(self._on_motion_viz_btn)
         viz_layout.addWidget(self._motion_viz_btn)
+
+        self._spectrogram_btn = QPushButton("スペクトログラム")
+        self._spectrogram_btn.clicked.connect(self._on_spectrogram_btn)
+        viz_layout.addWidget(self._spectrogram_btn)
 
         viz_layout.addStretch()
         layout.addLayout(viz_layout)
@@ -1481,10 +2273,6 @@ class MainWindow(QMainWindow):
         self._port_input.setEnabled(False)
         self._status_label.setText(f"状態: 接続中 (ポート: {port})")
 
-        # 接続時にビジュアライゼーションウィンドウを自動表示
-        self._show_viz_window()
-        self._show_band_viz_window()
-
     def _on_stop(self):
         """接続停止"""
         self._receiver.stop()
@@ -1516,6 +2304,9 @@ class MainWindow(QMainWindow):
             self._ws_bridge = WebSocketBridge(self._signal_emitter, port=port)
             ma_seconds = self._ma_slider.value() / 10.0
             self._ws_bridge.set_moving_average_seconds(ma_seconds)
+            # 現在のチェックボックス状態を適用
+            self._ws_bridge.set_exclude_delta(self._delta_exclude_checkbox.isChecked())
+            self._ws_bridge.set_solid_rings(self._solid_rings_checkbox.isChecked())
             self._ws_bridge.start()
 
             # エラーチェック
@@ -1534,6 +2325,12 @@ class MainWindow(QMainWindow):
             self._ws_port_input.setEnabled(False)
             self._ws_status_label.setText(f"ws://localhost:{port}/ws")
             self._ws_status_label.setStyleSheet("color: #2ECC71;")  # 緑色
+            self._open_browser_btn.setEnabled(True)
+            # ベースライン関連シグナル接続
+            self._ws_bridge.baseline_progress_updated.connect(self._on_baseline_progress)
+            self._ws_bridge.baseline_completed.connect(self._on_baseline_completed)
+            self._baseline_btn.setEnabled(True)
+            self._solid_rings_checkbox.setEnabled(True)
             print(f"[WebSocket] ブリッジ開始 (ポート: {port})")
         else:
             if self._ws_bridge:
@@ -1542,6 +2339,13 @@ class MainWindow(QMainWindow):
             self._ws_port_input.setEnabled(True)
             self._ws_status_label.setText("")
             self._ws_status_label.setStyleSheet("color: #888;")
+            self._open_browser_btn.setEnabled(False)
+            # ベースライン関連UIを無効化
+            self._baseline_btn.setEnabled(False)
+            self._baseline_clear_btn.setEnabled(False)
+            self._baseline_progress.setValue(0)
+            self._baseline_progress.setFormat("待機中")
+            self._solid_rings_checkbox.setEnabled(False)
             print("[WebSocket] ブリッジ停止")
 
     def _on_ma_changed(self, value: int):
@@ -1566,12 +2370,75 @@ class MainWindow(QMainWindow):
             self._ws_bridge.set_noise_cleansing_enabled(enabled)
         print(f"[CONFIG] ノイズクレンジング: {'ON' if enabled else 'OFF'}")
 
+    def _on_solid_rings_changed(self, state: int):
+        """ソリッドモードチェックボックスの状態変更"""
+        enabled = state == Qt.Checked
+        if self._ws_bridge:
+            self._ws_bridge.set_solid_rings(enabled)
+        print(f"[CONFIG] リング背景塗りつぶし: {'ON' if enabled else 'OFF'}")
+
     def _on_threshold_changed(self, value: int):
         """Delta閾値スライダーの値変更"""
         threshold = value / 10.0  # スライダー値を実数に変換
         self._threshold_value_label.setText(f"{threshold:.1f}")
         if self._ws_bridge:
             self._ws_bridge.set_delta_threshold(threshold)
+
+    def _on_baseline_btn(self) -> None:
+        """ベースライン測定ボタンクリック"""
+        if not self._ws_bridge:
+            return
+
+        if self._ws_bridge.is_measuring_baseline():
+            # 測定中なら停止
+            self._ws_bridge.stop_baseline_measurement()
+            self._baseline_btn.setText("ベースライン測定")
+            self._baseline_progress.setFormat("キャンセル")
+        else:
+            # 測定開始
+            try:
+                duration_text = self._baseline_duration_combo.currentText()
+                duration = int(duration_text.replace("秒", ""))
+            except (ValueError, AttributeError):
+                duration = 30  # デフォルト値
+            self._ws_bridge.start_baseline_measurement(float(duration))
+            self._baseline_btn.setText("測定停止")
+            self._baseline_progress.setValue(0)
+            self._baseline_progress.setFormat("測定中... %p%")
+
+    def _on_baseline_progress(self, progress: float):
+        """ベースライン測定進捗更新"""
+        self._baseline_progress.setValue(int(progress))
+
+    def _on_baseline_completed(self, baseline: float):
+        """ベースライン測定完了"""
+        self._baseline_btn.setText("ベースライン測定")
+        self._baseline_progress.setValue(100)
+        self._baseline_progress.setFormat("完了")
+        self._baseline_value_label.setText(f"ベースライン: {baseline:.3f}")
+        self._baseline_value_label.setStyleSheet("color: #2ECC71;")
+        self._baseline_clear_btn.setEnabled(True)
+        print(f"[Baseline] 測定完了: {baseline:.3f}")
+
+    def _on_baseline_clear(self):
+        """ベースラインクリア"""
+        if self._ws_bridge:
+            self._ws_bridge.clear_baseline()
+        self._baseline_value_label.setText("ベースライン: 未測定")
+        self._baseline_value_label.setStyleSheet("color: #888;")
+        self._baseline_progress.setValue(0)
+        self._baseline_progress.setFormat("待機中")
+        self._baseline_clear_btn.setEnabled(False)
+
+    def _on_open_browser(self):
+        """ブラウザでオーバーレイ一覧を開く"""
+        try:
+            port = int(self._ws_port_input.text())
+        except ValueError:
+            port = 8765
+        url = f"http://localhost:{port}/"
+        webbrowser.open(url)
+        print(f"[Browser] オーバーレイ一覧を開きました: {url}")
 
     def _on_viz_btn(self):
         """EEG表示ボタンクリック時"""
@@ -1588,6 +2455,10 @@ class MainWindow(QMainWindow):
     def _on_motion_viz_btn(self):
         """モーション表示ボタンクリック時"""
         self._show_motion_viz_window()
+
+    def _on_spectrogram_btn(self):
+        """スペクトログラムボタンクリック時"""
+        self._show_spectrogram_window()
 
     def _show_viz_window(self):
         """ビジュアライゼーションウィンドウを表示"""
@@ -1621,6 +2492,14 @@ class MainWindow(QMainWindow):
         self._motion_viz_window.raise_()
         self._motion_viz_window.activateWindow()
 
+    def _show_spectrogram_window(self):
+        """スペクトログラムウィンドウを表示"""
+        if self._spectrogram_window is None:
+            self._spectrogram_window = SpectrogramWindow(self._signal_emitter)
+        self._spectrogram_window.show()
+        self._spectrogram_window.raise_()
+        self._spectrogram_window.activateWindow()
+
     def closeEvent(self, event):
         """ウィンドウを閉じる時"""
         self._receiver.stop()
@@ -1634,6 +2513,8 @@ class MainWindow(QMainWindow):
             self._device_status_window.close()
         if self._motion_viz_window is not None:
             self._motion_viz_window.close()
+        if self._spectrogram_window is not None:
+            self._spectrogram_window.close()
         event.accept()
 
 

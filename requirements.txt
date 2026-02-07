@@ -10,6 +10,9 @@ python-osc>=1.8.0
 pyqtgraph>=0.13.0
 numpy>=1.21.0
 
+# Signal Processing (FFT)
+scipy>=1.7.0
+
 # 3D Graphics (for motion visualization)
 PyOpenGL>=3.1.0
 
