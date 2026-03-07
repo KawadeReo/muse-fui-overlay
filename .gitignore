@@ -3,5 +3,7 @@ nul
 
 *-cwd
 *.pyc
-
 __pycache__
+
+# ログファイル
+osc_log_*.csv

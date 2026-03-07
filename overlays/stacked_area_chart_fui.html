@@ -697,6 +697,15 @@
         }
 
         /* ========================================
+           ゼロ帯域の非表示
+        ======================================== */
+        .band-row.hidden-band {
+            opacity: 0.2;
+            pointer-events: none;
+            transition: opacity 0.3s ease;
+        }
+
+        /* ========================================
            レスポンシブ微調整
         ======================================== */
         @media (max-width: 400px) {
@@ -805,6 +814,7 @@
         const WS_URL = 'ws://localhost:8765/ws';
         const MAX_POINTS = 60;
         const RECONNECT_INTERVAL = 3000;
+        const ZERO_THRESHOLD_POINTS = 10;  // この数のデータポイントがすべて0なら非表示
 
         // 帯域設定
         const BANDS = ['delta', 'theta', 'alpha', 'beta', 'gamma'];
@@ -819,6 +829,15 @@
         // データバッファ
         const waveData = {};
         BANDS.forEach(band => waveData[band] = []);
+
+        // 帯域の可視性判定（最新N個がすべて0なら非表示）
+        function isBandVisible(band) {
+            const data = waveData[band];
+            if (data.length < ZERO_THRESHOLD_POINTS) return true;
+
+            const recentData = data.slice(-ZERO_THRESHOLD_POINTS);
+            return recentData.some(v => v > 0.1);  // 0.1以上の値があれば表示
+        }
 
         // チャンネルモード: 'all' = 全チャンネル, 'posterior' = 後頭部のみ（TP9/TP10）
         let channelMode = 'all';
@@ -902,10 +921,11 @@
             const bandOrder = ['delta', 'theta', 'alpha', 'beta', 'gamma'];
             let cumulative = new Array(pointCount).fill(0);
 
-            // 各帯域を順番に積み上げて描画
+            // 各帯域を順番に積み上げて描画（非表示帯域はスキップ）
             bandOrder.forEach((band, bandIndex) => {
                 const data = waveData[band];
                 if (data.length === 0) return;
+                if (!isBandVisible(band)) return;  // ゼロ帯域はスキップ
 
                 const colors = BAND_COLORS[band];
 
@@ -963,6 +983,16 @@
                 const value = Math.round(relative[band] || 0);
                 document.getElementById(`bar${band.charAt(0).toUpperCase() + band.slice(1)}`).style.width = `${value}%`;
                 document.getElementById(`val${band.charAt(0).toUpperCase() + band.slice(1)}`).textContent = `${value}%`;
+
+                // ゼロ帯域は薄く表示
+                const bandRow = document.querySelector(`.band-${band}`);
+                if (bandRow) {
+                    if (isBandVisible(band)) {
+                        bandRow.classList.remove('hidden-band');
+                    } else {
+                        bandRow.classList.add('hidden-band');
+                    }
+                }
             });
         }
 

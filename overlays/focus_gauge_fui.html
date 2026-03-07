@@ -377,6 +377,12 @@
             text-shadow: 0 0 15px rgba(0, 255, 136, 0.8);
         }
 
+        .focus-level.flow {
+            color: #00ffff;
+            text-shadow: 0 0 20px rgba(0, 255, 255, 0.9), 0 0 40px rgba(0, 255, 255, 0.5);
+            animation: blink 1s ease-in-out infinite;
+        }
+
         /* アニメーション */
         @keyframes rotate-slow {
             from {
@@ -651,20 +657,24 @@
             const offset = CIRCUMFERENCE - (focusPercent / 100) * CIRCUMFERENCE;
             progressBar.style.strokeDashoffset = offset;
 
-            // 色の更新
+            // 色の更新（4段階 + 日本語表記）
             let strokeColor, levelText, levelClass;
-            if (focusPercent < 33) {
+            if (focusPercent < 25) {
                 strokeColor = '#ff4757';
-                levelText = 'LOW FOCUS';
+                levelText = '低集中';
                 levelClass = 'low';
-            } else if (focusPercent < 67) {
+            } else if (focusPercent < 50) {
                 strokeColor = '#ff6b35';
-                levelText = 'MODERATE';
+                levelText = '普通';
                 levelClass = 'medium';
-            } else {
+            } else if (focusPercent < 75) {
                 strokeColor = '#00ff88';
-                levelText = 'HIGH FOCUS';
+                levelText = '高集中';
                 levelClass = 'high';
+            } else {
+                strokeColor = '#00ffff';
+                levelText = 'フロー状態';
+                levelClass = 'flow';
             }
 
             progressBar.style.stroke = strokeColor;
